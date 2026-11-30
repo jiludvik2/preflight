@@ -184,9 +184,12 @@ inspection, report the specific limitation instead of claiming that overlap has 
 
 Identify the stateful object/process, starting conditions, legal transitions, triggers/guards,
 terminal behavior, and relevant interruption, retry, cancellation, and recovery paths (distinguishing
-prohibited vs unknown transitions). Keep separate lifecycles distinct from immutable outcomes,
-findings, dispositions, and reason codes. For statechart selection, Mermaid `stateDiagram-v2`
-notation, invariant grounding, and omission/verification limits, follow
+prohibited vs unknown transitions). Where records or external requests exist, identify which records
+change and which identities correlate observations with original work; check late/repeated
+observations and effects left outstanding when another subject closes. Do not infer precedence,
+atomicity, or cancellation propagation from diagram layout. Keep separate lifecycles distinct from
+immutable outcomes, findings, dispositions, and reason codes. For statechart selection, Mermaid
+`stateDiagram-v2` notation, invariant grounding, and omission/verification limits, follow
 [shared diagramming](../../../shared/diagramming.md#statecharts-and-mermaid-state-models).
 
 ## Authority and proof
