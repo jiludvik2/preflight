@@ -44,8 +44,8 @@ class ModelTests(unittest.TestCase):
         return self.resolver.resolve(workflow, role, complexity, self.repo)
 
     def test_shipped_task_assignments_for_both_profiles(self):
-        standard_medium = ("gpt-6-sol", "medium", "standard")
-        standard_high = ("gpt-6-sol", "high", "standard")
+        standard_medium = ("gpt-6.1-sol", "medium", "standard")
+        standard_high = ("gpt-6.1-sol", "high", "standard")
         judgment_medium = ("gpt-6-astra", "medium", "judgment")
         judgment_high = ("gpt-6-astra", "high", "judgment")
         complexity_levels = (None, "routine", "complex", "high-risk")

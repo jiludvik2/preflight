@@ -328,11 +328,16 @@ the replacement. Then accept the replacement and supersede the old record togeth
 the old record as history. Use `proposed`, `accepted` and `superseded`, not a fallback
 `rejected` state. Close an abandoned proposal through the repository's review workflow.
 
-Separate retained design amendments are an alternative used by some repositories. Their
-focused proposal, incorporation and historical-evidence behavior is covered in the
-design-solution lifecycle reference. Amendment states are `proposed`, `rejected` and
-`incorporated`. Neither unincorporated proposals nor historical amendments govern as overlays
-on the current accepted contract.
+Separate retained design amendments are an alternative used by some repositories (for example
+`design-004-z001-amendment-retry-limit.md` with permanent ID `DESIGN-004-AMENDMENT-001`, where `z`
+only sorts filenames alphabetically). Amendment states are `proposed`, `rejected`, and
+`incorporated`. A proposed amendment names its target design, baseline revision/commit ref, and
+affected scopes, and is reviewed as the combined post-incorporation result. Under explicit
+authority, incorporate only the accepted normative change into the current design, advance its
+revision once, mark the amendment `incorporated` with acceptance evidence in the same change, and
+verify semantic incorporation in the design body (retaining the amendment as history, never as a
+governing overlay). Neither unincorporated proposals nor historical amendments govern on top of the
+current accepted contract.
 
 An API family's lifecycle belongs to its owning source or companion, not OpenAPI wire-version
 fields. The technical-contracts reference defines the fallback companion and version handling.
