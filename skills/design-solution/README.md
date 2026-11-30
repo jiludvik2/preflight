@@ -148,7 +148,7 @@ unexamined paths. An as-built description does not approve that implementation a
 For a substantive revision, provide the accepted baseline and proposed change. Ask the agent to
 check the combined result across responsibilities, contracts, workflows, and models. Preserve the
 accepted baseline and history. Apply the repository's revision process or the
-[design lifecycle guidance](references/lifecycle.md).
+[artifact lifecycle guidance](../../shared/artifacts.md).
 
 For read-only assessment, try:
 

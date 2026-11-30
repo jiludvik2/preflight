@@ -1,7 +1,7 @@
 # Ported task assignments from Delivery Readiness. Concrete model IDs live only here.
 version: 2
 models:
-  standard: gpt-6-sol
+  standard: gpt-6.1-sol
   judgment: gpt-6-astra
 defaults:
   model: standard

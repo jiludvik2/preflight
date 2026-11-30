@@ -164,33 +164,20 @@ component or deployment boundaries.
 
 ### State transitions
 
-Before formalising a lifecycle, identify its subject and the question the view answers. Establish
-which assessments, conditions, execution controls and reasons for ending vary independently of
-that lifecycle. Keep those dimensions and other subjects' lifecycles separate unless their
-interaction needs a combined view; retain the rules that connect them. A distinction belongs in
-a state when it explains state-dependent behaviour or obligations; otherwise consider an attribute,
-assessment, guard or completion reason. This does not prescribe particular states or make every
-cancellation a code.
+Before formalising a lifecycle, identify its subject and the question the view answers, keeping
+independent dimensions (assessments, conditions, execution controls, completion reasons) and other
+subjects' lifecycles separate unless interaction requires a combined view. A distinction belongs in
+a state only when it explains state-dependent behaviour or obligations.
 
-Use concise, conventional state names; identify the subject in the title and put triggering
-events and guards on transitions. Make observable effects clear. Keep detailed explanations
-beside the chart rather than in state labels.
-Distinguish a state from an event or activity. For example,
-"awaiting evidence" is a state, "evidence received" is an event, and "assess eligibility" is
-an activity. Capture source-supported invariants and unresolved meaning separately. An invariant
-must express a governing obligation, not merely restate the labels chosen for the model.
-Check required transitions against accepted rules and revealing scenarios. Inspect consequential
-missing transitions, repeated events and terminal-state behaviour where relevant. An omitted
-transition does not establish prohibition. A diagram can still omit a required action, so syntax and rendering checks do not replace
-this source-fidelity check.
+Use concise state names, identify the subject in the title, put triggering events/guards on
+transitions, and distinguish a state ("awaiting evidence") from an event ("evidence received") and
+an activity ("assess eligibility"). Where cross-subject event ordering matters, add a short
+before/after trace table distinguishing observations from domain facts and leave unsupported
+ordering rules unresolved.
 
-When event effects depend on the subject's state, include a state-transition view during Draft
-or substantive Revise without waiting for a diagram request. Supply editable Mermaid
-`stateDiagram-v2` source when a diagram is selected. Preserve supported events, guards, effects
-and revealing lifecycle scenarios. Use composite states, concurrent regions or choice states only when they express supported lifecycle behavior. Review guards, effects and terminal
-behavior against the governing sources. Mermaid is the state-machine notation for this public
-skill; it does not invoke pstack, TLA+ or another formal checker. Report syntax, rendering and
-viewer checks separately without claiming exhaustive verification.
+For statechart selection, Mermaid `stateDiagram-v2` notation, invariant grounding, omission limits,
+and non-formal-verification boundaries, follow
+[shared diagramming](../../../shared/diagramming.md#statecharts-and-mermaid-state-models).
 
 ### Decisions and coverage
 
@@ -248,43 +235,11 @@ useful coverage or report the specific gap; an unresolved decision may need a pr
 
 ## Verify and report
 
-The author and independent reviewer first inspect the sources for material concepts, lifecycles,
-conditions, boundaries and paths. Independently identify the coverage those concerns require before
-judging the supplied models. Compare against the selection triggers, including adequate reused
-views and material omissions. Keep the rationale in existing working notes or review findings;
-no separate coverage report or review stage is required. Review and Validate retain their scope.
-
-Then check the supplied models against governing sources and representative cases from the objective.
-They must neither add unsupported behaviour nor omit behaviour necessary to their stated purpose.
-Check shared concept identities and definitions, decision outcomes and transition guards, flow
-outcomes and lifecycle effects, and contextual responsibilities and permitted information where
-they describe the same concern. Different views need consistent meaning, not identical elements.
-Apply the technique-specific checks above. Scenarios and acceptance examples exercise the models;
-a few successful examples do not establish completeness.
-Use the shared [comparison procedure](../../../shared/principles.md#compare-related-representations)
-to select relevant relationships, reuse valid evidence and report the examined scope. Keep the
-technique-specific criteria here; do not add a separate model review pass.
-
-Keep editable source. Prefer repository-supported Mermaid for diagrams and Markdown for tables
-and constraints unless the user requests another supported format. Follow the repository or user
-convention for inline Mermaid and separate sources. Rendering for inspection does not require
-retaining generated images in the document set; keep exports when the requested deliverable needs
-them. Preserve required rendering checks even when their outputs are temporary. Describe Mermaid
-class and flow diagrams as UML-style views where appropriate; do not claim full UML conformance.
-Do not install a renderer or add dependencies merely to model. No external skill is required.
-
-Report these checks separately:
-
-- Semantic fidelity and the cases or decision combinations examined, with coverage limits.
-- Syntax validity of the exact final embedded diagram source or table expressions.
-- Rendering and visual inspection for readable labels, clipping, overlap and traceable connectors.
-- Target-viewer compatibility, if checked in the intended publication environment.
-
-Repeat affected checks after changes. A successful render does not prove meaning or target-viewer
-compatibility. If tools are unavailable, report unperformed checks without treating settled
-meaning as incomplete. Explicitly requested rendered output remains unmet until supplied.
-Formal verification and executable decision engines are outside these preparation skills.
-
-Return the created or revised views, locations and material gaps, or read-only findings for
-Review and Validate. State what was checked and what remains unverified. Do not claim full
-requirements coverage or general agent reliability from a few examples or syntactic validity.
+Apply [independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection)
+and [four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification).
+Check shared concept identities/definitions, decision outcomes and transition guards, flow outcomes
+and lifecycle effects, and contextual responsibilities/information across views via
+[comparison procedure](../../../shared/principles.md#compare-related-representations). Describe
+Mermaid class and flow diagrams as UML-style views without claiming full UML conformance. Return
+created/revised views, locations, material gaps (or read-only Review/Validate findings), what was
+checked, and what stays unverified.

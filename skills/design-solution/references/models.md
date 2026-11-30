@@ -182,64 +182,19 @@ inspection, report the specific limitation instead of claiming that overlap has 
 
 ## Lifecycle completeness
 
-Identify the object or process whose state changes, scope and starting conditions. Describe
-states, legal transitions, triggers and applicable guards; terminal behavior when there are
-terminals; and relevant interruption, retry, cancellation and recovery. Not every lifecycle
-is persisted, ends, or retries. Trace required, missing, repeatable and terminal transitions to
-sources and distinguish explicit prohibitions from unknown transitions. Omission is not a
-prohibition unless a justified, explicitly closed transition contract
-makes it one. Check reachability, dead ends and source-supported invariants where consequential.
-
-Do not put every status-like value in one machine. Distinguish mutable lifecycle state from
-immutable attempt outcomes, findings, dispositions, reason codes and derived summaries or
-scoped coverage claims. Model separate lifecycles where they exist and define derivation
-rules for calculated values. A finding need not become another mutable workflow state.
-
-When state-dependent behavior is material, select a lifecycle view during Draft or substantive
-Revise. Preserve governing rules, scenarios, technical assumptions, unknown choices and permission
-limits. Use editable Mermaid stateDiagram-v2 source for a selected diagram. A complete transition
-table can suffice when no diagram is required. Use composite states, concurrent regions or choice states when supported behavior needs them. Review events, guards, effects and terminal
-behavior against governing sources. This public skill does not invoke pstack, TLA+ or another formal
-checker. Keep source fidelity, diagram syntax, rendering and implementation correctness distinct.
-Model independent settled behavior while keeping provisional alternatives and unknown rules explicit.
+Identify the stateful object/process, starting conditions, legal transitions, triggers/guards,
+terminal behavior, and relevant interruption, retry, cancellation, and recovery paths (distinguishing
+prohibited vs unknown transitions). Keep separate lifecycles distinct from immutable outcomes,
+findings, dispositions, and reason codes. For statechart selection, Mermaid `stateDiagram-v2`
+notation, invariant grounding, and omission/verification limits, follow
+[shared diagramming](../../../shared/diagramming.md#statecharts-and-mermaid-state-models).
 
 ## Authority and proof
 
-A diagram can explain an authoritative table/prose contract or be normative when explicitly
-designated under the repository's conventions. It is not automatically normative. Determine
-whether a change alters meaning; an explanatory diagram need not trigger substantive revision.
-Changed normative meaning follows the accepted-baseline rules. A requested model does not
-authorize inventing behavior to fill a missing governing decision.
-
-The author and independent reviewer first inspect the sources for material responsibilities,
-interfaces, behavior and risks. Independently identify the coverage those concerns require before
-judging the supplied views. Compare against the selection triggers, including adequate reused
-views and material omissions. Record the reasoning in existing working notes or review findings;
-no separate coverage report or review stage is required. Review and Validate retain their scope.
-
-Before completing Draft or affected Revise, account for each selected, requested and reused view.
-Check both directions: it must not add unsupported behavior, and surrounding contract text must not
-contain material lifecycle behavior omitted from it. Name discrepancies precisely. Check
-important transitions, guards, failures, recovery and invariants proportionately, not every
-possible forbidden pair. Leave only the affected gap unresolved if authority is missing.
-
-Report these checks separately; none proves the others:
-
-- Review semantics against governing sources, including boundaries, roles and purposeful,
-  directed relationships. Check [alignment between related views](#align-related-views).
-- Validate the syntax of the exact source embedded in the final document, not an earlier draft
-  or a separately corrected copy.
-- Render that source with an available applicable renderer and visually inspect the output
-  for clipping, overlap, readable labels and traceable connectors as described above.
-- Check target-viewer compatibility in the intended publication environment. Success in a
-  different renderer does not establish compatibility there.
-
-An installed `render-mermaid` skill can supply optional rendering support. Check its supported
-notation and capabilities before use; do not assume it handles the selected view. Keep its helper
-and dependency management in that package rather than copying them into this skill.
-
-After changing a diagram, repeat the affected checks. If tools or environment access are
-unavailable, perform the checks you can and report the rest as unverified. Do not call settled
-semantics incomplete solely because rendering is unavailable. Explicitly requested rendered
-output remains an unmet deliverable if unavailable. Review remains read-only and Validate
-remains bounded. Neither operation accepts artifacts or silently repairs them.
+A diagram explains an authoritative table/prose contract unless explicitly designated normative
+under repository conventions; changing normative meaning follows accepted-baseline rules, and a
+model never invents missing governing decisions. Apply
+[independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection),
+[alignment between related views](#align-related-views), and
+[four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification).
+Review remains read-only and Validate remains bounded.

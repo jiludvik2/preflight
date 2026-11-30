@@ -1,16 +1,20 @@
 # Model routing
 
 Use these settings for Preflight delegation, including the required
-[independent challenge](independent-review.md) for Draft and substantive Revise. Routing itself
-neither launches agents nor changes edit, acceptance or review permissions. Honor an explicit
-user assignment first. Keep serial authoring in the current session and report a material model
-mismatch. Do not add an author merely to match a preset. Other workflows retain their own
-execution and panel settings.
+[independent challenge](independent-review.md) for Draft and substantive Revise. Routing never
+launches agents or alters edit, acceptance, or review permissions.
+
+**Precedence:**
+1. Explicit user assignment for the task.
+2. `<target-project>/.preflight/model-roles.yaml`, if present.
+3. `~/.config/preflight/model-roles.yaml`, if present.
+4. Shipped [default configuration](../config/model-roles.default.yaml).
+
+Keep serial authoring in the current session and report a material model mismatch (do not add an
+extra author merely to match a preset). Other workflows retain their own execution and panel
+settings.
 
 ## Activities and presets
-
-The [default configuration](../config/model-roles.default.yaml) owns the activity matrix. It routes
-each role and complexity through model aliases such as `standard` and `judgment`.
 
 | Skill | Activity key | Roles |
 | --- | --- | --- |
@@ -21,119 +25,67 @@ each role and complexity through model aliases such as `standard` and `judgment`
 | design-solution | `design` | `author`, `reviewer` |
 | design-solution | `api` | `author`, `reviewer` |
 
-Use author for drafting or substantive revision, reviewer for Review or semantic Validate, and
-analyst for framing architectural options. Use scripts for deterministic checks. Classify the
-assigned work as `routine`, `complex` or `high-risk` according to its interacting concerns,
-uncertainty and consequences. Use the base assignment when complexity is not established. Do not
-use a routine writing assignment to bypass consequential judgment.
+Use `author` for Draft/substantive Revise, `reviewer` for Review/semantic Validate, and `analyst`
+for framing architectural options (use scripts for deterministic checks). Classify the assigned
+work—not the whole project—as `routine` (settled meaning/authority), `complex` (interacting
+concerns, conflicting evidence, new boundaries/options), or `high-risk` (consequential authority,
+trust, compatibility, irreversible migration, or recovery uncertainty). Use the base assignment
+when complexity is unsettled; never pick a routine writing slot to bypass consequential judgment.
 
-Both `baseline` and `optimised` profiles are retained. Baseline is the default. Optimised changes
-complex domain authoring to `standard` at high effort; other task assignments are unchanged.
-These are configurable presets, not proof of equal quality or measured savings. Model selectors
-in the defaults are initial GPT choices, not a claim that every recipient has access to them.
+Both `baseline` (default) and `optimised` profiles are retained (`optimised` switches complex
+domain authoring to `standard` at `high` effort). Shipped selectors are initial GPT choices, not a
+guarantee every recipient has access to them.
 
 ## Configure your environment
 
-Use [configure_models.py](configure_models.py) with Python 3.10 or later and PyYAML. The helper is
-beside the resolver in source and installed snapshots. No search service or provider SDK is needed.
-It changes only Preflight configuration, never provider credentials or the current execution host.
-
-For Codex, collect the installed runtime's model catalog:
+Use [configure_models.py](configure_models.py) (Python 3.10+ and PyYAML, beside `resolve_model.py`
+in source and installed snapshots) to discover available models, preview all 104 effective
+assignments, and write a reviewed override with automatic backup—changing only Preflight config,
+never credentials or host settings:
 
 ```sh
+# Codex: discover installed runtime catalog (no model thread or turn started)
 python3 shared/configure_models.py discover --runtime codex --output catalog.json
-```
 
-Discovery uses the documented app-server model-list operation, including returned reasoning
-efforts. It starts no model thread or inference turn. A discovered name does not guarantee future
-availability, sufficient quota or that a different agent can dispatch to it. Catalogs contain
-model selectors and capability metadata, not credentials.
-
-Choose selectors from that catalog for the aliases, then preview all effective activity assignments:
-
-```sh
+# Preview and write explicit alias overrides (project or user scope)
 python3 shared/configure_models.py preview --catalog catalog.json --repo /path/to/project \
   --scope project --model standard=YOUR_STANDARD_SELECTOR \
   --model judgment=YOUR_JUDGMENT_SELECTOR --plan model-plan.json
 python3 shared/configure_models.py write --plan model-plan.json --catalog catalog.json
 ```
 
-Preview leaves configuration unchanged and writes only the requested reviewable plan. Write
-validates that its inputs have not changed. Existing configuration is backed up before an explicit
-update. Unchanged or unsupported inputs are reported; no model or effort is silently substituted.
-The preview contains the proposed YAML and warns that a real update may normalize comments and
-formatting. Compare it with the existing target before writing. Original bytes remain in the backup.
-Keep generated catalogs and plans private.
-
-For Claude Code, use the runtime's `/model` picker and effort controls to confirm available
-selectors and supported effort levels. Automatic discovery is not supported by this helper.
-Create a user-confirmed catalog with those observations, for example:
-
-```json
-{
-  "version": 1,
-  "runtime": "claude-code",
-  "observed_at": "2026-11-20T12:00:00Z",
-  "provenance": "user-confirmed",
-  "models": [
-    {"selector": "sonnet", "supported_reasoning_efforts": ["medium", "high"]},
-    {"selector": "opus", "supported_reasoning_efforts": ["medium", "high"]}
-  ]
-}
-```
-
-This is a format example, not evidence that those selectors or efforts are available to you.
-Replace it with your observations and actual UTC observation time. Runtime aliases can change
-underlying models; use a pinned selector when reproducibility requires it. Do not infer effort
-support from an alias or a provider's public model list. Use one runtime per catalog and setup.
-
-The helper checks every effective role at unspecified, routine, complex and high-risk complexity
-under both profiles. Unknown models and unsupported efforts prevent writing. Existing role and
-profile customizations remain intact. When an effort needs changing, make an explicit supported
-leaf change with repeated `--effort` options; inspect `--help` and the full preview before writing.
-An available model need not be suitable for every role: the user chooses the alias assignments.
+For Claude Code (automatic discovery is unavailable), confirm selectors and efforts via `/model`
+and supply a user-confirmed JSON catalog (`version: 1`, `runtime: "claude-code"`, `observed_at` UTC
+RFC3339, `provenance: "user-confirmed"`, `models: [{"selector": "...",
+"supported_reasoning_efforts": ["medium", "high"]}]`). Unknown selectors and unsupported efforts
+block writing; leaf effort changes use repeated `--effort`. Keep catalogs and plans private.
 
 ## Resolve an assignment
 
-Run [resolve_model.py](resolve_model.py) before a configured dispatch, with the target project root:
+Run [resolve_model.py](resolve_model.py) against the target project root before a configured
+dispatch (`../../shared/resolve_model.py` from a linked skill; `references/_shared/resolve_model.py`
+in a self-contained snapshot):
 
 ```sh
 python3 shared/resolve_model.py --repo /path/to/project \
   --workflow domain --role author --complexity complex
 ```
 
-From a skill linked to this checkout, the resolver is `../../shared/resolve_model.py` relative to
-the skill directory. In a self-contained snapshot it is `references/_shared/resolve_model.py`.
-Both preparation skills use the same external configuration, in this order:
-
-1. `<target-project>/.preflight/model-roles.yaml`, if present.
-2. Otherwise `~/.config/preflight/model-roles.yaml`, if present.
-3. Otherwise the shipped defaults.
-
-Select one external file; do not merge project and user files. Creating a new project configuration
-through the helper preserves the effective user customization before applying the requested changes.
-A user-level preview warns when a project configuration will continue to take precedence.
-
-Within the selected configuration, merge shipped common settings, shipped selected profile,
-external common settings and external selected profile, then resolve defaults, role and matching
-complexity settings. A broad default does not erase a more specific setting. Invalid selected
-files, undefined aliases and invalid inactive profiles are errors, not permission to fall back.
-Set `profile: optimised` in your override to select that profile; keep existing activity overrides
-unless you intend to change them.
+Select at most one external override file (project overrides user without merging them; creating a
+new project file via `configure_models.py` inherits current user customizations before applying
+requested edits). Within the selected file, merge shipped common → shipped profile → external
+common → external profile, then defaults → role → complexity. Invalid files, unknown keys,
+undefined aliases, and invalid inactive profiles fail closed without falling back.
 
 ## Use the result honestly
 
-The resolver reports profile, activity, role, complexity, model selector, effort and configuration
-source. Check the actual dispatch tool's supported models and efforts. A catalog or resolved
-assignment does not switch hosts or prove a model invocation occurred. Do not silently replace
-an unavailable assignment, raise spending or claim an unperformed review. Continue independent
-work and report any required review that cannot run. Independent review needs a fresh context
-even if author and reviewer use the same model.
-
-If PyYAML or runtime catalog access is unavailable, report that limitation and use a permitted
-existing environment or the explicit manual catalog path. Do not install dependencies automatically.
-Serial work may continue. Record the selected and actual assignment, including overrides or material
-mismatches, in the existing result or delegation message; no separate report is required.
+The resolver reports profile, activity, role, complexity, model selector, effort, and config source
+—it does not launch a model or prove live availability. Check the dispatch tool's actual supported
+models/efforts; never silently substitute an unavailable model, raise spend, or claim an
+unperformed review. Keep author and reviewer in separate fresh contexts even when they share a
+model. If PyYAML or catalog access is unavailable, report the limit without auto-installing (serial
+work may continue). Record selected and actual models (including overrides or mismatches) in the
+existing result or delegation message.
 
 Provider references: [Codex app-server](https://developers.openai.com/codex/app-server) and
 [Claude Code model configuration](https://code.claude.com/docs/en/model-config).

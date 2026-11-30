@@ -259,13 +259,17 @@ def selected_profile(config: dict[str, Any]) -> str:
 
 
 def effective_profiles(
-    shipped: dict[str, Any], override: dict[str, Any] | None = None
+    shipped: dict[str, Any],
+    override: dict[str, Any] | None = None,
+    *,
+    shipped_context: str = "defaults",
+    override_context: str = "override",
 ) -> dict[str, dict[str, Any]]:
     """Validate and merge both profiles using the resolver's override precedence."""
-    validate_v2(shipped, "defaults")
+    validate_v2(shipped, shipped_context)
     shipped_root = merged_v2(shipped, {})
     if override is not None:
-        validate_v2(override, "override", shipped)
+        validate_v2(override, override_context, shipped)
     profiles = {}
     for name in PROFILE_NAMES:
         config = merged_v2(shipped_root, profile_overlay(shipped, name))
@@ -320,7 +324,6 @@ def resolve(
         raise ConfigError(f"repository directory does not exist: {repo}")
     shipped_path = defaults if defaults is not None else default_path()
     shipped = read_yaml(shipped_path)
-    validate_v2(shipped, str(shipped_path))
     repo_path = repo / ".preflight" / "model-roles.yaml"
     user_path = (
         user_config
@@ -335,7 +338,12 @@ def resolve(
         selected = None
     source = "default" if selected is None else "override"
     override = read_yaml(selected) if selected is not None else None
-    profiles = effective_profiles(shipped, override)
+    profiles = effective_profiles(
+        shipped,
+        override,
+        shipped_context=str(shipped_path),
+        override_context=str(selected) if selected is not None else "override",
+    )
     active_profile = (
         selected_profile(override)
         if override is not None and "profile" in override

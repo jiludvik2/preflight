@@ -36,7 +36,7 @@ class ConfigurationTests(unittest.TestCase):
             "provenance": "user-confirmed",
             "models": [
                 {"selector": model, "supported_reasoning_efforts": ["medium", "high"]}
-                for model in ("gpt-6-sol", "gpt-6-astra", "available")
+                for model in ("gpt-6.1-sol", "gpt-6-astra", "available")
             ],
         }
         self.save_catalog()

@@ -200,7 +200,7 @@ semantic completeness or acceptance.
 ## Changes and completion
 
 Apply the entrypoint's [revision and comprehension checks](../SKILL.md#draft-or-revise).
-Read [lifecycle](lifecycle.md) before changing accepted designs. Examine the resulting combined
+Read [artifact lifecycle](../../../shared/artifacts.md) before changing accepted designs. Examine the resulting combined
 design, not only the patch: changed responsibilities, producer/consumer contracts, models,
 failure paths and verification obligations must still describe one integrated solution.
 An amendment is not complete merely because each added section is individually plausible.
