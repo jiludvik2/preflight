@@ -150,6 +150,9 @@ class CodexCatalog:
         assert process.stdout is not None
         self.selector.register(process.stdout, selectors.EVENT_READ)
 
+    def close(self) -> None:
+        self.selector.close()
+
     def send(
         self, method: str, params: dict[str, Any] | None, request_id: int | None
     ) -> None:
@@ -265,7 +268,7 @@ def discover_codex(timeout: float = 15.0) -> dict[str, Any]:
         catalog_models(catalog)
         return catalog
     finally:
-        session.selector.close()
+        session.close()
         if process.stdin is not None:
             process.stdin.close()
         try:

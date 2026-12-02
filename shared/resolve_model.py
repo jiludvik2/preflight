@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 from types import ModuleType
 from typing import Any, TypedDict
@@ -20,6 +23,7 @@ else:
 
 COMPLEXITIES = ("routine", "complex", "high-risk")
 PROFILE_NAMES = ("baseline", "optimised")
+MAX_BYTES = 2 * 1024 * 1024
 
 
 class Assignment(TypedDict):
@@ -65,17 +69,77 @@ if yaml is not None:
     )
 
 
+def yaml_error_summary(error: Exception) -> str:
+    kind = type(error).__name__
+    mark = getattr(error, "problem_mark", None)
+    if mark is not None:
+        line = getattr(mark, "line", None)
+        column = getattr(mark, "column", None)
+        if isinstance(line, int) and isinstance(column, int):
+            return f"{kind} at line {line + 1}, column {column + 1}"
+    return kind
+
+
+def read_regular_text(path: Path) -> str:
+    try:
+        lstat_info = os.lstat(path)
+    except OSError as error:
+        raise ConfigError(f"cannot read model configuration {path}: {error}") from error
+    if stat.S_ISLNK(lstat_info.st_mode):
+        raise ConfigError(
+            f"cannot read model configuration {path}: symlinks are not supported"
+        )
+    if not stat.S_ISREG(lstat_info.st_mode):
+        raise ConfigError(f"cannot read model configuration {path}: not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ConfigError(
+                f"cannot read model configuration {path}: symlinks are not supported"
+            ) from error
+        raise ConfigError(f"cannot read model configuration {path}: {error}") from error
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ConfigError(
+                f"cannot read model configuration {path}: not a regular file"
+            )
+        if st.st_size > MAX_BYTES:
+            raise ConfigError(
+                f"cannot read model configuration {path}: file exceeds {MAX_BYTES} bytes"
+            )
+        with os.fdopen(fd, "rb") as stream:
+            fd = -1
+            data = stream.read(MAX_BYTES + 1)
+    except OSError as error:
+        raise ConfigError(f"cannot read model configuration {path}: {error}") from error
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > MAX_BYTES:
+        raise ConfigError(
+            f"cannot read model configuration {path}: file exceeds {MAX_BYTES} bytes"
+        )
+    try:
+        return data.decode("utf-8")
+    except UnicodeError as error:
+        raise ConfigError(f"cannot read model configuration {path}: {error}") from error
+
+
 def read_yaml(path: Path) -> dict[str, Any]:
     if yaml is None:
         raise ConfigError(
             "PyYAML is required to resolve model roles; use an existing Python environment with PyYAML"
         )
+    text = read_regular_text(path)
     try:
-        value = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
-    except (OSError, UnicodeError) as error:
-        raise ConfigError(f"cannot read model configuration {path}: {error}") from error
+        value = yaml.load(text, Loader=UniqueKeyLoader)
     except yaml.YAMLError as error:
-        raise ConfigError(f"invalid YAML in {path}: {error}") from error
+        raise ConfigError(
+            f"invalid YAML in {path}: {yaml_error_summary(error)}"
+        ) from error
     if not isinstance(value, dict):
         raise ConfigError(f"model configuration must be a mapping: {path}")
     return value
@@ -324,15 +388,32 @@ def resolve(
         raise ConfigError(f"repository directory does not exist: {repo}")
     shipped_path = defaults if defaults is not None else default_path()
     shipped = read_yaml(shipped_path)
-    repo_path = repo / ".preflight" / "model-roles.yaml"
+    repo_dir = repo / ".preflight"
+    if repo_dir.is_symlink():
+        raise ConfigError(
+            f"cannot read model configuration {repo_dir}: symlinks are not supported"
+        )
+    repo_path = repo_dir / "model-roles.yaml"
     user_path = (
         user_config
         if user_config is not None
         else Path.home() / ".config" / "preflight" / "model-roles.yaml"
     )
     if repo_path.exists() or repo_path.is_symlink():
+        if repo_path.is_symlink():
+            raise ConfigError(
+                f"cannot read model configuration {repo_path}: symlinks are not supported"
+            )
+        if not repo_path.resolve().is_relative_to(repo.resolve()):
+            raise ConfigError(
+                f"cannot read model configuration {repo_path}: path escapes repository"
+            )
         selected = repo_path
     elif user_path.exists() or user_path.is_symlink() or user_config is not None:
+        if user_config is None and user_path.parent.is_symlink():
+            raise ConfigError(
+                f"cannot read model configuration {user_path.parent}: symlinks are not supported"
+            )
         selected = user_path
     else:
         selected = None

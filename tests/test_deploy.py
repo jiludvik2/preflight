@@ -629,6 +629,7 @@ class DeployTests(unittest.TestCase):
         outside = self.base / "outside"
         outside.mkdir()
         self.target.parent.mkdir(parents=True)
+        self.target.parent.chmod(0o755)
         (self.target.parent / "skills").symlink_to(outside, target_is_directory=True)
         self.assertEqual(
             2,
@@ -892,6 +893,119 @@ class DeployTests(unittest.TestCase):
                 "reinstall", "--target", str(self.target), "define-change"
             ),
         )
+
+    def test_refuses_writable_or_foreign_sibling_directories_and_shared_parent(self):
+        deploy_mod = load_module()
+        for mode in (0o775, 0o777, 0o1777):
+            with (
+                self.subTest(shared_parent_mode=oct(mode)),
+                patch.object(deploy_mod, "is_user_private_group", return_value=False),
+            ):
+                shared_parent = self.base / f"shared-{mode:o}"
+                shared_parent.mkdir()
+                shared_parent.chmod(mode)
+                err = io.StringIO()
+                with (
+                    patch.object(deploy_mod, "SOURCE_ROOT", self.source),
+                    redirect_stderr(err),
+                ):
+                    code = deploy_mod.main(
+                        [
+                            "install",
+                            "--target",
+                            str(shared_parent / "skills"),
+                            "define-change",
+                        ]
+                    )
+                self.assertEqual(2, code)
+                self.assertIn("target parent", err.getvalue())
+                self.assertFalse((shared_parent / "skills").exists())
+                self.assertFalse((shared_parent / ".preflight.lock").exists())
+
+        upg_parent = self.base / "upg-parent"
+        upg_parent.mkdir()
+        upg_parent.chmod(0o775)
+        with (
+            self.subTest(case="user_private_group_parent_allowed"),
+            patch.object(deploy_mod, "SOURCE_ROOT", self.source),
+            patch.object(deploy_mod, "is_user_private_group", return_value=True),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(
+                0,
+                deploy_mod.main(
+                    ["install", "--target", str(upg_parent / "skills"), "define-change"]
+                ),
+            )
+
+        foreign_parent = self.base / "foreign"
+        foreign_parent.mkdir(mode=0o700)
+        with (
+            self.subTest(case="foreign_parent"),
+            patch.object(os, "getuid", return_value=os.getuid() + 1),
+        ):
+            self.assertEqual(
+                2,
+                self.install_source(
+                    "install",
+                    "--target",
+                    str(foreign_parent / "skills"),
+                    "define-change",
+                ),
+            )
+            self.assertFalse((foreign_parent / "skills").exists())
+
+        self.assertEqual(
+            0,
+            self.install_source(
+                "install", "--target", str(self.target), "define-change"
+            ),
+        )
+        for sibling_name, expected_label in (
+            (".preflight-backups", "backup"),
+            (".preflight-state", "state"),
+        ):
+            sibling = self.target.parent / sibling_name
+            sibling.mkdir(exist_ok=True)
+            for mode in (0o775, 0o777):
+                with (
+                    self.subTest(sibling=sibling_name, mode=oct(mode)),
+                    patch.object(deploy_mod, "SOURCE_ROOT", self.source),
+                    patch.object(
+                        deploy_mod, "is_user_private_group", return_value=True
+                    ),
+                ):
+                    sibling.chmod(mode)
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        code = deploy_mod.main(
+                            [
+                                "reinstall",
+                                "--target",
+                                str(self.target),
+                                "define-change",
+                            ]
+                        )
+                    self.assertEqual(2, code)
+                    self.assertIn(expected_label, err.getvalue())
+            sibling.chmod(0o700)
+
+    def test_created_sibling_directories_have_private_mode(self):
+        self.assertEqual(
+            0,
+            self.install_source(
+                "install", "--target", str(self.target), "define-change"
+            ),
+        )
+        self.assertEqual(
+            0,
+            self.install_source(
+                "reinstall", "--target", str(self.target), "define-change"
+            ),
+        )
+        for sibling_name in (".preflight-state", ".preflight-backups"):
+            sibling = self.target.parent / sibling_name
+            self.assertEqual(0o700, sibling.stat().st_mode & 0o777)
 
 
 if __name__ == "__main__":

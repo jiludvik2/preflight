@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -256,6 +257,80 @@ profiles:
         self.repo_config.symlink_to(self.root / "absent.yaml")
         with self.assertRaisesRegex(self.resolver.ConfigError, "cannot read"):
             self.resolve()
+
+    def test_refuses_symlinked_config_files_preflight_dir_and_nonregular_files(self):
+        outside = self.root / "outside.yaml"
+        outside.write_text(
+            "version: 2\nmodels:\n  judgment: escaped-model\n", encoding="utf-8"
+        )
+        self.repo_config.parent.mkdir()
+        self.repo_config.symlink_to(outside)
+        with self.assertRaisesRegex(self.resolver.ConfigError, "symlink"):
+            self.resolve()
+
+        self.repo_config.unlink()
+        self.repo_config.parent.rmdir()
+        outside_dir = self.root / "outside-preflight"
+        outside_dir.mkdir()
+        (outside_dir / "model-roles.yaml").write_text(
+            "version: 2\nmodels:\n  judgment: escaped-model\n", encoding="utf-8"
+        )
+        self.repo_config.parent.symlink_to(outside_dir, target_is_directory=True)
+        with self.assertRaisesRegex(self.resolver.ConfigError, "symlink"):
+            self.resolve()
+
+        self.repo_config.parent.unlink()
+        self.user.parent.mkdir(parents=True)
+        self.user.symlink_to(outside)
+        with self.assertRaisesRegex(self.resolver.ConfigError, "symlink"):
+            self.resolve()
+        self.user.unlink()
+
+        if hasattr(os, "mkfifo"):
+            fifo = self.repo_config
+            fifo.parent.mkdir()
+            os.mkfifo(fifo)
+            try:
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "shared/resolve_model.py"),
+                        "--repo",
+                        str(self.repo),
+                        "--workflow",
+                        "domain",
+                        "--role",
+                        "author",
+                        "--complexity",
+                        "complex",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail("resolve_model hung on FIFO instead of failing closed")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("regular", result.stderr)
+
+    def test_refuses_oversized_model_configuration(self):
+        oversized = "version: 2\n# " + ("a" * (2 * 1024 * 1024)) + "\n"
+        self.write(self.repo_config, oversized)
+        with self.assertRaisesRegex(self.resolver.ConfigError, "exceeds"):
+            self.resolve()
+
+    def test_malformed_yaml_error_omits_raw_source_lines(self):
+        secret = "TOP_SECRET_TOKEN_98765"
+        for label, payload in (
+            ("scanner_error", f"version: 2\n  bad: indent: {secret}\n"),
+            ("undefined_alias", f"version: 2\nprofile: *{secret}\n"),
+        ):
+            with self.subTest(label=label):
+                self.write(self.repo_config, payload)
+                with self.assertRaises(self.resolver.ConfigError) as caught:
+                    self.resolve()
+                self.assertNotIn(secret, str(caught.exception))
+                self.assertIn("line 2", str(caught.exception))
 
     def test_legacy_config_is_not_read_or_changed(self):
         for legacy in (
