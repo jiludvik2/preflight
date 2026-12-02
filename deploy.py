@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import grp
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+import pwd
 import shutil
+import stat
 import sys
 import tempfile
 from typing import NoReturn
@@ -72,6 +75,50 @@ def check_no_symlink_ancestors(path: Path, *, label: str) -> None:
                 }:
                     continue
                 fail(f"{label} has a symlink ancestor: {current}")
+
+
+def is_user_private_group(uid: int, gid: int) -> bool:
+    try:
+        user = pwd.getpwuid(uid)
+        group = grp.getgrgid(gid)
+    except KeyError:
+        return False
+    return group.gr_name == user.pw_name and set(group.gr_mem) <= {user.pw_name}
+
+
+def check_private_directory(
+    path: Path, *, label: str, allow_private_group: bool = False
+) -> None:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode):
+        if path in {Path("/tmp"), Path("/var")} and path.resolve() in {
+            Path("/private/tmp"),
+            Path("/private/var"),
+        }:
+            info = os.stat(path)
+        else:
+            fail(f"{label} must not be a symlink: {path}")
+    if not stat.S_ISDIR(info.st_mode):
+        fail(f"{label} is not a real directory: {path}")
+    if info.st_uid != os.getuid():
+        fail(f"{label} must be owned by the current user: {path}")
+    mode = stat.S_IMODE(info.st_mode)
+    if mode & 0o002:
+        fail(f"{label} must not be world-writable (run chmod go-w): {path}")
+    if mode & 0o020 and not (
+        allow_private_group and is_user_private_group(info.st_uid, info.st_gid)
+    ):
+        fail(f"{label} must not be group-writable (run chmod go-w): {path}")
+
+
+def ensure_private_directory(path: Path, *, label: str) -> None:
+    check_no_symlink_ancestors(path, label=label)
+    check_private_directory(path, label=label)
+    path.mkdir(mode=0o700, exist_ok=True)
+    check_private_directory(path, label=label)
 
 
 def check_tree(path: Path, *, label: str) -> None:
@@ -365,10 +412,12 @@ def pending_guidance(target: Target, pending: Path) -> None:
 def preflight(
     operation: str, target: Target, specs: tuple[SkillSpec, ...], backup_id: str | None
 ) -> None:
+    check_private_directory(
+        target.root.parent, label="target parent", allow_private_group=True
+    )
     for area, label in ((target.state, "state"), (target.backups, "backup directory")):
         check_no_symlink_ancestors(area, label=label)
-        if area.exists() and (area.is_symlink() or not area.is_dir()):
-            fail(f"{label} is not a real directory: {area}")
+        check_private_directory(area, label=label)
     pending = target.state / "pending.json"
     if pending.exists() or pending.is_symlink():
         pending_guidance(target, pending)
@@ -447,7 +496,7 @@ def managed_names(package: Path) -> list[str]:
 
 
 def build_package(spec: SkillSpec, target: Target, package_id: str) -> Path:
-    target.root.parent.mkdir(parents=True, exist_ok=True)
+    target.root.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     target.root.mkdir(exist_ok=True)
     stage = Path(
         tempfile.mkdtemp(
@@ -503,7 +552,7 @@ def write_pending(
     new: Path,
     backup: Path | None = None,
 ) -> None:
-    target.state.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(target.state, label="state")
     selected = backup or new
     record = {
         "op": operation,
@@ -551,7 +600,7 @@ def replace_owned(target: Target, spec: SkillSpec, operation: str) -> str:
         preserve_unknown(package, staged, receipt)
         identifier = backup_id()
         backup = backup_path(target, spec.name, identifier)
-        target.backups.mkdir(parents=True, exist_ok=True)
+        ensure_private_directory(target.backups, label="backup directory")
         write_pending(target, operation, spec.name, package, backup)
         os.replace(package, backup)
         try:
@@ -573,7 +622,7 @@ def uninstall_owned(target: Target, spec: SkillSpec) -> str:
     read_receipt(package, spec.name)
     identifier = backup_id()
     backup = backup_path(target, spec.name, identifier)
-    target.backups.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(target.backups, label="backup directory")
     write_pending(target, "uninstall", spec.name, package, backup)
     os.replace(package, backup)
     clear_pending(target)
@@ -641,7 +690,10 @@ def main(argv: list[str] | None = None) -> int:
             print(notice)
         if not specs:
             return 0
-        target.root.parent.mkdir(parents=True, exist_ok=True)
+        target.root.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        check_private_directory(
+            target.root.parent, label="target parent", allow_private_group=True
+        )
         lock = target.root.parent / ".preflight.lock"
         try:
             lock_fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)

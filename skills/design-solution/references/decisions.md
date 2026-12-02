@@ -1,9 +1,12 @@
 # Architectural decisions
 
 Use repository ADR conventions. Before allocating ADR identities, establish the question the
-approver must decide and the credible alternatives. Group commitments that jointly establish
-one choice under that question. A component, technology role or individual obligation does not
-automatically need its own ADR. Keep independently decidable choices separate when their
+approver must decide and the credible alternatives. Propose a new ADR sparingly—only when the
+choice is (1) hard to reverse, (2) surprising without context to a future reader, and (3) a real
+tradeoff between credible alternatives (unless repository policy or an explicit user request
+requires a record, or when recovering an earlier decision below). Group commitments that jointly
+establish one choice under that question. A component, technology role or individual obligation
+does not automatically need its own ADR. Keep independently decidable choices separate when their
 alternatives, scope or acceptance can vary independently. Follow existing repository granularity.
 
 A direct Draft can record an already settled choice without reopening option analysis. When a choice is unsettled, frame the question, supported criteria,
