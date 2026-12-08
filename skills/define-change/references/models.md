@@ -1,245 +1,87 @@
 <a id="model-requirements"></a>
 # Model requirements and domain meaning
 
-Use this guidance during Draft and substantive Revise to select and include useful models from
-the requirements and domain structure. Settled rules can need a model as much as ambiguous ones.
-For Review and Validate, assess the adequacy of existing representations without editing. Read
-the shared sections and selected techniques; do not apply every technique to every document. Requirements
-own intended outcomes and domain models own business meaning. Technical topology, database
-schemas and API contracts remain with design-solution.
+Select and include useful models during Draft and substantive Revise based on the covered requirements and domain structure, including settled rules. During Review and Validate, assess model adequacy read-only. Requirements own intended outcomes and domain models own business meaning; technical topology, database schemas, and API contracts belong to `design-solution`.
 
 ## Interpret the request
 
-Use ordinary language, not a required parameter form. Infer the subject, objective, scope and
-operation from the request and governing sources. These examples illustrate distinct permissions:
+Infer subject, objective, scope, and operation from ordinary language:
 
 | Request | Action |
 | --- | --- |
-| "Draft or substantively revise these requirements." | Select and include views that explain the covered business paths, decisions, lifecycles, concepts, timing or context relationships, within scope. |
-| "Model these requirements throughout." | Select and add useful views across the document; replace overlapping notation where appropriate. |
-| "Model the outcome rules." | Select suitable techniques for that concern only. |
+| "Draft or substantively revise these requirements." | Select and include views explaining covered paths, decisions, lifecycles, concepts, timing, or context relationships. |
+| "Model these requirements throughout." | Add useful views across the document and replace overlapping notation where appropriate. |
+| "Model the outcome rules." | Select techniques for that concern only. |
 | "Draw the context map for these domain models." | Supply a diagram of the relevant meaning boundaries and relationships. |
 | "Suggest where context mapping would help." | Recommend views without creating a map. |
-| "Draw the business flow, including unsuccessful outcomes." | Supply an activity diagram; do not substitute prose or a table alone. |
+| "Draw the business flow, including unsuccessful outcomes." | Supply an activity diagram rather than prose or a table alone. |
 | "Suggest where modelling would help." | Recommend views and locations without generating or inserting them. |
-| "Review the models against the requirements." | Assess meaning, omissions and consistency without editing. |
-| "Validate the decision table for overlapping rules." | Check that property and directly affected consequences without editing. |
-| "Update the models for these changes." | Revise affected views and check their immediate dependencies. |
+| "Review the models against the requirements." | Assess meaning, omissions, and consistency read-only. |
+| "Validate the decision table for overlapping rules." | Check that named property and direct consequences read-only. |
+| "Update the models for these changes." | Revise affected views and check immediate dependencies. |
 
-An explicit request may name a technique or describe its recognisable output and takes precedence
-over default selection. Mentioning a diagram in quoted source material alone does not select one.
-A general requirements review stays read-only, including in chat; it can use examples and small
-tables to explain findings. Modelling does not authorise implementation or accept new business rules.
+Explicit technique or format requests take precedence over defaults. Mentioning a diagram inside quoted source material alone does not request one.
 
 ## Choose a technique for the question
 
-Inspect the covered behavior and domain relationships in the priority order below. Resolve
-foundational meaning before models that depend on it. Raise a concern's priority when its risk
-or uncertainty dominates the change. This is an order of attention, not a fixed authoring sequence
-or a required diagram set. Settled rules still need useful representations. During assessment,
-use the same triggers to identify missing coverage.
+Inspect covered behavior in the priority order below, raising the concern that dominates risk or uncertainty. When a trigger applies, include the view or reuse an adequate one; explain any material omission or substitution in the operation notes (brevity alone does not justify omitting triggered coverage). Select all materially distinct views needed, then remove redundant ones.
 
 | Priority | Material requirements or domain content | Required explanatory coverage |
 | --- | --- | --- |
-| 1 | Concepts whose identity, meaning, relationships or cardinalities affect the rules | Conceptual domain model with definitions and relevant relationship constraints. Reuse adequate domain models; do not substitute database tables. |
-| 2 | Permitted actions or event effects depend on a subject's lifecycle state | [Statechart](#state-transitions) with events, guards and effects for each distinct lifecycle. A status word alone does not trigger one. |
-| 3 | Combinations of conditions determine permitted or required outcomes | Decision table with explicit inputs, outcomes and matching semantics, supported by domain rules and invariants. A simple isolated rule, such as eligibility at age 18, can use a boundary example. |
-| 4 | Scope, external responsibilities, information restrictions or meanings differ across boundaries | System context for the system boundary and external participants; context map for meaning boundaries and translations. Use a responsibility matrix where role distinctions need it. These views answer different questions. |
-| 5 | Business paths, ordering, branches or handoffs determine whether an outcome is reached | Outcome-oriented business flowchart, including material alternative and unsuccessful paths. |
-| 6 | Externally observable exchanges, acknowledgements or ordering constrain participants | Black-box interaction sequence with relevant conditions and responses. Specify observable obligations without inventing internal components. |
-| Supporting | Event timing or a time boundary determines an outcome | Precise time constraints and a revealing timeline. |
-| Supporting | Necessary, alternative or shared results contribute to a larger outcome | Contribution graph with explicit grouping, distinguished from execution order. |
-| Supporting | Obligations must be followed into particular output revisions or observations | A small traceability matrix when those relationships are material to the requested understanding. |
-
-When a trigger applies, include the corresponding coverage or reuse an adequate representation.
-One representation may answer several questions; several may be necessary for distinct questions.
-Explain a material omission or substitution in the existing operation notes or result: identify
-where equivalent coverage exists, the scope exclusion or the unresolved decision. Brevity alone
-does not justify leaving material meaning unexplained. Simple rules need no omission checklist.
-
-Use only the relevant technique guidance below. Select all materially distinct necessary views,
-then remove redundant ones; do not limit selection to one view when several explain different rules.
-Honour explicit diagram requests rather than substituting a table. Keep accepted meaning, observed
-facts and proposed business choices distinct. Include selected views and revealing cases in their
-owning document or chat result within the operation's scope. Use the existing reconciliation and
-independent-review workflow for proposed revisions, without adding a separate modelling review gate.
+| 1 | Concepts whose identity, meaning, relationships, or cardinalities affect rules | Conceptual domain model with definitions and relevant relationship constraints (never substitute DB tables). |
+| 2 | Permitted actions or event effects depend on lifecycle state | [Statechart](#state-transitions) in Mermaid `stateDiagram-v2` (or transition table when no diagram is selected) with events, guards, and effects per distinct lifecycle (a status word alone does not trigger one). |
+| 3 | Combinations of conditions determine permitted or required outcomes | Decision table with explicit inputs, outcomes, and hit policy (a simple isolated rule can use a boundary example). |
+| 4 | Scope, external responsibilities, information restrictions, or meanings differ across boundaries | System context for external boundary; context map for meaning boundaries and translations; responsibility matrix where role distinctions need it. |
+| 5 | Business paths, ordering, branches, or handoffs determine an outcome | Outcome-oriented business flowchart including alternative and unsuccessful paths. |
+| 6 | Externally observable exchanges, acknowledgements, or ordering constrain participants | Black-box interaction sequence with conditions and responses (no internal components). |
+| Supporting | Event timing or time boundaries determine an outcome | Precise time constraints and a revealing timeline. |
+| Supporting | Necessary, alternative, or shared results contribute to a larger outcome | Contribution graph with explicit grouping (distinct from execution order). |
+| Supporting | Obligations must be traced into specific output revisions or observations | Small traceability matrix when material to the requested understanding. |
 
 ## Select views and resolve necessary meaning first
 
-Establish what the reader must understand or decide to achieve the stated objective. Select
-the smallest set of views that explains that meaning within the requested scope. Base selection
-on the structure of the requirements, not solely on unresolved questions or a user naming a
-technique. Include multiple views when each explains a materially distinct concern; omit an empty
-bundle or redundant diagrams for simple rules. Honour explicit format limits and requested views
-without requiring another confirmation round.
+Select the smallest set of views that lets the reader understand or decide the stated objective, driven by requirement structure rather than waiting for user prompts or ambiguity. Test coverage with a revealing case covering alternatives, shared results, handoffs, corrections, revision-sensitive uses, or partial-scope changes.
 
-Check consequential relationships as well as individual subjects. Use a revealing case to see
-whether the selected views explain alternatives, shared results, handoffs and corrections,
-revision-sensitive uses or the effects of changing only part of the scope, where relevant.
-Having a concept diagram and a lifecycle view does not establish that those relationships are
-understandable. Add or refine a view only for a material question the existing views do not answer.
-
-Before creating models, check source support and necessary business decisions for the selected
-scope. For requirements views, apply [decision-completeness checks](requirements.md#check-decision-completeness-against-the-objective).
-For domain views, apply [domain semantic checks](domain-meaning.md#review), including context analysis
-where relevant. Do not require a requirements brief or requirement IDs for a domain map. Use the
-existing `domain` task for domain judgment through [model assignments](../../../shared/model-selection.md).
-A prior review does not waive this focused check; a separate full review is not a prerequisite. Resolve information available in governing
-sources first. Simplify the proposed view and omit detail that does not support the objective
-or a governing constraint. Do not ask the user to define an irrelevant cardinality or deadline.
-
-For a remaining consequential business decision, use the existing
-[findings guidance](../../../shared/principles.md#actions-questions-and-scope) to explain the gap, contrasting
-case, options and recommendation. Wait for the required decision before publishing a settled model
-of the affected meaning. A provisional representation may contrast clearly labelled alternatives
-or assumptions to expose the choice, within the requested output and operation. Do not select a
-default, turn unknown into false or prohibited, or present provisional guards as accepted rules.
-Continue independent models whose meaning does not depend on the decision. Report factual
-investigation limits separately; do not ask the user for facts
-available in the project. Route delegated questions through the active lead.
+Before creating models, check source support via [decision-completeness checks](requirements.md#check-decision-completeness-against-the-objective) or [domain semantic checks](domain-meaning.md#review) (using the `domain` activity in [model routing](../../../shared/model-selection.md) when delegating domain judgment). Omit details irrelevant to the objective. For unresolved business decisions, follow [findings guidance](../../../shared/principles.md#actions-questions-and-scope) and wait before publishing a settled model for the affected rule; you may show clearly labeled provisional alternatives while continuing independent models.
 
 ## Apply the selected techniques
 
 ### Context maps
 
-Apply [context analysis](domain-meaning.md#contexts-and-relationships) before representing the
-relationships. Show each relevant context's purpose and meaning scope, with links to local
-definitions. Show supplying and consuming contexts and explain what each relationship means.
-Distinguish information flow, semantic dependency and decision ownership where their directions
-or participants differ. Label arrows or use a legend rather than making one unlabeled arrow
-imply all three.
-
-Include material translations, information restrictions, lost distinctions and shared agreements
-beside their relationships or in linked explanations. Preserve source, proposed status and scope.
-Do not duplicate detailed local rules or invent relationships to complete a diagram.
-
-An explicit request to draw a context map requires a diagram. Use the existing supported Mermaid
-and verification guidance below. A domain context map does not select software components, storage,
-transport or deployment. A C4 system-context view does not substitute for its semantic relationships.
+Run [context analysis](domain-meaning.md#contexts-and-relationships) first. Show each context's purpose, meaning scope, links to local definitions, supplying/consuming roles, dependency direction, translations, information restrictions, lost distinctions, and shared agreements. Distinguish information flow, semantic dependency, and decision ownership with labels or a legend. An explicit request to draw a context map requires a diagram. A context map does not choose software components or deployment, and a C4 system context never substitutes for it.
 
 ### Concepts and relationships
 
-Show the business concepts needed to explain the decision, using UML-style conceptual class
-notation or a repository-supported equivalent. Reuse governing terms and distinguish identity,
-membership and association. Name relationships and their direction where it carries meaning.
-Include supported cardinalities where they affect interpretation; omit irrelevant detail.
+Use UML-style conceptual class notation (or repo equivalent) with governing terms. Distinguish identity, membership, and association; name meaningful relationships and cardinalities; keep concepts independent of storage and preserve actual scope (do not infer whole-subject effects from subsets).
 
-Check that concepts have a domain meaning independent of storage and that relationships preserve
-their actual scope. Do not infer a whole-subject effect from a change to a subset. A conceptual
-class does not prescribe a software class, table, foreign key or service.
-
-For contribution graphs, distinguish necessary results from alternatives and identify shared
-children only when their outcome and criteria are the same. State what arrows and groupings
-mean; contribution is not execution order or automatic proof of parent achievement. For material
-traceability, relate the governing obligation to the identified output revision and relevant
-observation. Expose a missing or stale link rather than treating artifact existence as proof.
-Reference existing technical contracts where needed; do not design them to fill the matrix.
+For contribution graphs, separate necessary results from alternatives, share child nodes only when outcome and criteria match, and distinguish contribution from execution order. For traceability matrices, link obligations to exact output revisions and expose missing or stale links.
 
 ### Activities
 
-Use a business flowchart or activity diagram when material business paths, ordering or handoffs
-need that view, or for an explicitly requested business flow. Give each view one clear process
-question and a consistent level of detail. Name the activity, actors, starting conditions and
-observable end outcomes. Keep subordinate checks in their owning activity unless their branches
-change the outcome shown here. Use concise action labels and explicit decision questions.
-A "validate" or "process" box must not hide the rule that selects an outcome.
-For example, distinguish "evidence missing" leading to "request evidence" from "evidence complete"
-leading to the eligibility decision, when those paths are supported by the sources.
-
-Include supported failure, incomplete work and retry paths when they affect the objective.
-Distinguish returning one case's result from stopping a wider activity. Show loops only where
-rules permit repeated work, with a change or progress condition and an exit. Distinguish a wait
-for an identified input or decision from a plan that needs correction. Name handoffs and the next
-responsible role, including upstream correction where relevant. Explain iteration and joins;
-state whether a join waits for all paths or any one.
-Do not make an arrow labelled "for each" imply an unspecified loop or parallel execution.
-Show concurrency only where needed. An illustrative path must not impose a mandatory sequence;
-name material omissions and point to the rules that cover them.
-
-Check that material paths are reachable, branches lead to supported outcomes, and guards
-distinguish alternatives and cover the relevant cases. Keep activities, conditions, states and
-domain relationships consistent with their owning definitions. Expose consequential overlaps or
-missing paths through the decision guidance above. Business responsibilities do not establish
-component or deployment boundaries.
+Give each flowchart one clear process question and a consistent level of detail. Name actors, starting conditions, observable end outcomes, explicit decision questions, and guarded branches (never hide outcome-selecting logic inside a generic "validate" or "process" box). Include supported failure, incomplete, waiting, and retry paths (loops require a progress condition and exit; joins state all vs. any; "for each" never implies unspecified concurrency). Name handoffs and next responsible roles.
 
 ### State transitions
 
-Before formalising a lifecycle, identify its subject and the question the view answers, keeping
-independent dimensions (assessments, conditions, execution controls, completion reasons) and other
-subjects' lifecycles separate unless interaction requires a combined view. A distinction belongs in
-a state only when it explains state-dependent behaviour or obligations.
+Name the subject in the title and keep independent dimensions (assessments, conditions, execution controls, completion codes) and separate subjects in separate lifecycles. Include a distinction as a state only when it changes behavior or obligations. Use concise state names and distinguish states ("awaiting evidence"), events ("evidence received"), and activities ("assess eligibility"). Put triggers and guards on transitions, and add a short before/after trace table distinguishing observations from domain facts and leaving unsupported precedence unresolved when cross-subject event ordering matters.
 
-Use concise state names, identify the subject in the title, put triggering events/guards on
-transitions, and distinguish a state ("awaiting evidence") from an event ("evidence received") and
-an activity ("assess eligibility"). Where cross-subject event ordering matters, add a short
-before/after trace table distinguishing observations from domain facts and leave unsupported
-ordering rules unresolved.
-
-For statechart selection, Mermaid `stateDiagram-v2` notation, invariant grounding, omission limits,
-and non-formal-verification boundaries, follow
-[shared diagramming](../../../shared/diagramming.md#statecharts-and-mermaid-state-models).
+Follow [shared diagramming](../../../shared/diagramming.md#statecharts-and-mermaid-state-models) for Mermaid `stateDiagram-v2` state models, invariants, and checking limits (no formal model checking).
 
 ### Decisions and coverage
 
-Define the decision question, inputs, their meanings and possible values, and outputs. For
-DMN-style tables, state how matching rows determine results through a supported hit policy.
-For example, Unique permits at most one matching rule; require coverage of all applicable
-inputs only where the objective requires a result for each. Do not invent precedence from row
-order. Define symbols such as a wildcard and distinguish unknown facts from false conditions.
-
-Check reachable overlaps, uncovered combinations, boundaries and excluded cases against the
-governing rules. Enumerate finite combinations where tractable; otherwise explain the coverage
-examined and its limits. Check that derived input qualifications preserve their source facts
-and do not hide the decision inside unexplained labels. A case example for every row does not
-prove that overlaps or remaining cases are covered. A Markdown table described as DMN-style
-does not establish executable Decision Model and Notation conformance.
+State the decision question, inputs and allowed values, outputs, wildcard meaning, unknown-vs-false distinction, and hit policy (for example Unique, without inventing precedence from row order). Check reachable overlaps, uncovered combinations, boundaries, and exclusions (an example per row never proves overlap or gap coverage). Do not claim executable DMN conformance from a Markdown table.
 
 ### Time constraints and timelines
 
-Identify the events or states being ordered, relevant reference clock or timezone, precision,
-durations and interval boundaries. State inclusive or exclusive limits where they affect a
-result. Distinguish effective time from publication, observation and retrieval time. Distinguish
-an event's uncertain date bounds from an effect lasting throughout that period.
-
-Express necessary constraints precisely and use timeline examples for revealing boundaries
-or event sequences. Check before, at and after a material boundary and same-time ordering
-where relevant. Preserve date-only or uncertain precision; do not invent timestamps, durations
-or thresholds. Illustration dates do not become requirements.
+Identify ordered events or states, reference clock or timezone, precision, durations, and inclusive or exclusive boundaries. Separate effective, publication, observation, and retrieval times, and distinguish uncertain date bounds from continuous effects. Test before, at, and after boundaries without inventing precision or thresholds.
 
 ### Responsibilities
 
-Use a matrix where it clarifies who performs an activity, supplies information or makes a
-decision. Name the roles and the scope of each responsibility. Distinguish reporting a decision
-from making it, and supplying evidence from deciding its meaning, where those differences matter.
-
-Check necessary responsibilities for omissions, conflicts and unsupported assignments. Do not
-force RACI categories, one accountable person, or technical ownership without a governing rule.
+Use a matrix where roles performing activities, supplying information, or making decisions could be confused. Separate reporting a decision from making it, and supplying evidence from deciding meaning. Do not force RACI or technical ownership without a governing rule.
 
 ## Integrate without duplicating rules
 
-Place each view beside the rules it explains or in the established owning domain document.
-Keep requirement identities and terminology stable. State whether a view illustrates rules
-maintained elsewhere or owns the rule under the repository's conventions. An explanatory view
-does not amend accepted prose; a normative table can replace overlapping prose when that
-revision is authorised. Preserve one maintained location for each obligation and link it from
-other views. Follow [artifact conventions](../../../shared/artifacts.md) for accepted baselines.
-
-Keep necessary context, but replace redundant notation and summaries rather than stacking
-equivalent descriptions. Reconcile discrepancies with surrounding text and affected models;
-do not silently let the new representation override governing meaning.
-
-Before removing, replacing or simplifying a view, identify the question it answered and where
-that coverage will remain. Update affected relationships when responsibilities or rules change.
-A valid new view does not justify losing a different material question from the old one. Preserve
-useful coverage or report the specific gap; an unresolved decision may need a provisional view.
+Place each view beside its owning rules or in the owning domain document. State whether a view illustrates prose rules or owns a normative rule. Replace redundant summaries rather than stacking duplicates, and reconcile discrepancies against governing meaning. Before removing or simplifying any view, verify where the question it answered remains covered.
 
 ## Verify and report
 
-Apply [independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection)
-and [four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification).
-Check shared concept identities/definitions, decision outcomes and transition guards, flow outcomes
-and lifecycle effects, and contextual responsibilities/information across views via
-[comparison procedure](../../../shared/principles.md#compare-related-representations). Describe
-Mermaid class and flow diagrams as UML-style views without claiming full UML conformance. Return
-created/revised views, locations, material gaps (or read-only Review/Validate findings), what was
-checked, and what stays unverified.
+Run [independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection), [consistency comparison](../../../shared/principles.md#compare-related-representations) across concepts, guards, flows, lifecycles, and contexts, and [four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification) (describe Mermaid class/flow views as UML-style rather than full UML conformance). Report created or revised views, locations, gaps, performed checks, and unverified limits.
