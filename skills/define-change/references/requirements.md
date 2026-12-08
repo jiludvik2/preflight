@@ -1,309 +1,94 @@
 # Requirements
 
-Describe the required outcome independently of a preferred solution. Include the affected
-users and activities, observable behavior, material constraints, exclusions and enough
-examples to distinguish success from failure. Keep rationale and assumptions distinguishable
-from obligations. Avoid a requirement for every existing function or table.
+Describe the required outcome independently of a preferred solution. State affected users and activities, observable behavior, material constraints, exclusions, and concrete examples that distinguish success from failure. Keep rationale and assumptions separate from obligations.
 
-Keep obligations independently verifiable. Separate outcomes that can succeed or fail
-independently when that makes their scope and verification clearer. Keep shared conditions
-explicit and preserve guarantees that require outcomes to happen together; do not split an
-atomic update into unrelated obligations. Sentence count and the word "and" alone do not
-determine whether a requirement needs splitting. Preserve accepted identity through the
-revision rules below.
+Keep obligations independently verifiable. Separate outcomes that can succeed or fail independently when that clarifies scope and verification, while preserving atomic guarantees that must happen together. Sentence count and the word "and" alone do not decide splits.
 
-Label behavior recovered from code as observed behavior. Inferred intent and acceptance
-examples remain proposed unless an approved source or authorized decision supports them.
-An observed constraint is not automatically a required constraint.
+Label code-recovered behavior as observed behavior; inferred intent remains proposed until an approved source or decision supports it. Keep local definitions in the brief and promote shared business meaning to its domain owner only when other concerns need it. Investigate vague quality terms ("fast", "reliable") only as far as the next decision requires.
 
-Work from the supplied problem even if the domain is still being discovered. A local
-definition can clarify the brief; move shared business meaning to its domain owner only when
-other concerns need it. Link that definition rather than duplicating a domain rulebook.
-Functional and quality requirements both need observable meaning; investigate vague terms
-such as “fast” or “reliable” only as far as the next decision requires.
+Where wording leaves applicability unclear, distinguish a continuing state (while it holds) from a triggering event (when it occurs), name the responsible system and required response, and state what happens on invalid or unwanted conditions. Refine prose, user stories, or Gherkin in place without adding another format. Resolve unclear referents, quantities, units, and time boundaries against governing sources without inventing thresholds.
 
-Where wording leaves applicability unclear, distinguish a continuing state (while it holds)
-from a triggering event (when it occurs), and name the responsible system and required
-response. For an invalid or unwanted condition, state what must happen if it occurs.
-Refine the existing prose, user stories or Gherkin in place; these distinctions do not add
-another format. Resolve material unclear referents, quantities, units and time boundaries
-against governing sources. Do not invent a threshold or replace "should" with "must" merely
-to make a statement sound precise. Check terminology and readability separately from meaning,
-using the existing writing guidance and scoped domain definitions.
+For new or materially changed scope, check applicable cross-cutting needs (security and privacy, accessibility, compliance, performance, reliability, migration, operational recovery) from the activities and evidence without adding boilerplate or inventing targets.
 
-For new or materially changed scope, check which cross-cutting needs apply: security and
-privacy, accessibility, compliance, performance, reliability, migration and operational
-support or recovery. Use the activities, affected users and project evidence to identify
-material obligations or unanswered questions. Do not invent targets or policies, require
-a questionnaire for every category, or add boilerplate for concerns that do not apply.
+Honor requested formats and project conventions. During Draft and substantive Revise, use the [question-to-technique aid](models.md#choose-a-technique-for-the-question) and [requirements modelling](models.md) to select representations for the covered behavior, including settled rules. API and message schemas belong to `design-solution`; cite external contracts as constraints rather than designing them here.
 
-Honor requested formats and project conventions. Prose or user stories can explain the
-user's purpose and outcome; Gherkin can express concrete conditions, events and observable
-results. Formulas with units and worked examples can specify calculations.
-During Draft and substantive Revise, use the
-[question-to-technique aid](models.md#choose-a-technique-for-the-question) to select and include
-representations based on the covered behavior, including settled rules. Use the smallest useful
-set in the owning brief or chat result; simple rules can use boundary examples. During Review
-and Validate, assess model adequacy and explain findings without editing. Follow
-[requirements modelling](models.md) for construction and checks, respecting explicit format and scope limits.
-Use only representations that add meaning; do not restate every rule in
-several formats or force a user story around a system obligation. API and message schemas belong to
-design-solution; reference governing external contracts as constraints rather than designing
-them here.
+Acceptance examples should cover normal, boundary, and failure cases from the user's or external consumer's perspective while keeping the governing rule explicit. For open-world ingestion or classification rules, inspect real source artifacts before finalizing obligations and settle three properties explicitly: (1) whether decisive facts span multiple dated records over time rather than a single snapshot, (2) the burden-of-proof direction (whether evidence must prove the condition holds or prove an interruption or violation), and (3) false-positive versus false-negative tolerance (recall versus precision). Gherkin states preconditions, events, and observable outcomes without prescribing UI mechanics unless required; Gherkin text alone does not prove an executable test exists. Separate inspectable repository facts from open product choices, and propose independently valuable slices only when helpful.
 
-Acceptance examples should expose the important normal case, boundary or failure, including
-what the user or external consumer observes. Make the governing rule clear rather than
-leaving it to be guessed from selected examples. When using Gherkin, state the relevant
-preconditions, event and expected outcome in Given/When/Then steps, without prescribing UI
-clicks or implementation mechanics unless those are themselves required behavior.
-Preserve governing verification policy when carrying these into design. A requirement says
-what must hold; later execution work binds it to commands and test files. Gherkin text alone
-does not establish that an executable acceptance test exists or has passed.
-
-Separate missing facts from product choices. For example, whether a clinic's current code
-blocks cancellations within 24 hours is inspectable. Whether patients should be allowed to
-cancel inside that window is a product decision if no governing policy settles it. Explain
-the effects of the alternatives; do not silently turn the current implementation into policy.
-
-If useful, propose independently valuable slices. Do not call every brief an epic or impose
-an agile hierarchy. Slicing does not approve scope, determine component boundaries or create
-a delivery schedule.
+When an architectural choice introduces a new external boundary or separate persistent store, check whether new observable failure, retry, or recovery edge cases require updating requirements and acceptance criteria rather than assuming requirements stay unchanged.
 
 ## Durable identity
 
-Use [artifact conventions](../../../shared/artifacts.md) and the repository's existing IDs.
-Without a convention, a durable brief is `REQUIREMENTS-NNN` in
-`requirements-NNN-<scope>.md`, and its requirements are `REQ-NNN-001`, `REQ-NNN-002`, etc.
-Allocate one unique brief number, not a global counter for every individual requirement.
-Transient conversation does not need IDs.
+Use [artifact conventions](../../../shared/artifacts.md) and existing repository IDs. Otherwise a durable brief is `REQUIREMENTS-NNN` in `requirements-NNN-<scope>.md`, and its requirements are `REQ-NNN-001`, `REQ-NNN-002`, and so on. Transient conversation needs no IDs.
 
-Candidate requirement IDs can change before initial acceptance. Acceptance establishes the
-brief revision and permanent requirement identities. Thereafter keep an ID when the same
-obligation survives clarification. Give a genuinely new or replacement obligation a new
-local number. Record replacement, split, merge and withdrawal relationships without recycling
-accepted IDs or erasing their history. Presentation order is not identity.
-
-For an accepted brief's substantive revision, keep the accepted file governing and use its
-adjacent `.draft.md` or the established review mechanism. A rejected draft never changes the
-accepted requirements. Approval of a design or working code is not acceptance of the brief.
+Candidate IDs may change before initial acceptance. After acceptance, keep an ID when the same obligation survives clarification, assign a new local number to a genuinely new or replacement obligation, and record replacement, split, merge, and withdrawal links without recycling accepted IDs. Substantive revisions of an accepted brief keep the accepted file governing and use an adjacent `.draft.md` or the repository's review mechanism.
 
 ## Quality of the result
 
-During drafting, use the objective-support and requirement-boundary checks below as obligations
-are formed. Identify each obligation's protected outcome or governing constraint, applicable
-conditions and independently observable result. Test overall sufficiency with a revealing case
-before elaborating the catalogue. Reuse this analysis in review rather than creating a second
-record. A later review does not replace applying these criteria during construction.
-
-Check that the brief conveys what changes, why it matters, what remains outside scope and
-what observations would show success. Trace supported obligations to their evidence without
-requiring a traceability matrix for routine work. Name affected unknowns rather than calling
-the whole brief “not ready.” Preserve enough context for an agent to investigate or prepare
-a proposal and for the user to make an actual choice.
-
-For drafting or substantive revision, use the review protocol below on the affected
-requirements and their interactions. A meaning-preserving editorial correction does not
-require a fresh specification review.
+Apply the objective-support and requirement-boundary checks below while forming obligations, testing overall sufficiency with a revealing case before elaborating the catalogue. Trace supported obligations to evidence, name affected unknowns explicitly, and give the reader enough context to act or decide. Run the review protocol below on Draft and substantive Revise (meaning-preserving editorial edits are exempt).
 
 ## Review requirements
 
-Assess whether the requirements specify the intended outcomes, provide sufficient and
-proportionate obligations, and can be interpreted consistently by humans and agents.
-General Review examines the requirements together with their governing rules. Bounded
-Validate selects only the requested properties and directly affected consequences.
-Keep either operation read-only unless revision is also requested.
+Assess whether requirements specify the intended outcomes, impose proportionate obligations, and read consistently for humans and agents. Keep Review and Validate read-only per [working principles](../../../shared/principles.md#actions-questions-and-scope).
 
 ### Establish scope and governing intent
 
-Identify the reviewed documents and revisions, affected users and activities, objectives,
-constraints and exclusions. Establish intent from the user's instructions and governing
-sources independently of the document under review. Keep accepted decisions, proposals,
-assumptions and observed behaviour distinguishable. Neither internal consistency nor
-matching the current implementation establishes that the document specifies the right outcome.
-If sources disagree or the objective is missing, report the affected uncertainty and continue
-checks that do not depend on settling it.
+Identify reviewed documents and revisions, users, activities, objectives, constraints, and exclusions independently of the document under review. Keep accepted decisions, proposals, assumptions, and observed behavior distinct. Neither internal consistency nor matching current code proves the document specifies the right outcome.
 
 ### Check objective support, necessity and proportionality
 
-Review in both directions. For each requirement, identify the accepted objective or governing
-constraint it protects. Ask what could go wrong if it were removed and whether its applicability
-is conditional. Include legal, contractual, integrity and operational obligations even when
-they have no directly visible product benefit. Flag unnecessary implementation prescriptions.
+Check in both directions:
+- **Each requirement:** Name the accepted objective or governing constraint (including legal, contractual, integrity, or operational obligations) it protects, ask what fails if it is removed, and flag unnecessary implementation prescriptions.
+- **Collectively:** Test whether every requirement could pass while an accepted objective still fails, using a concrete counterexample to expose the missing obligation. Also flag out-of-scope or disproportionate demands.
 
-For the requirements collectively, ask whether every requirement could be satisfied while
-an accepted objective still fails. Use a concrete counterexample to identify the missing
-obligation. Conversely, identify obligations that pursue an objective outside the agreed scope
-or impose work beyond what the objectives and governing constraints justify.
-
-Distinguish necessary obligations, obligations needed under stated conditions, unknown
-justification, and demonstrably unnecessary or disproportionate demands. Missing rationale
-is not permission to delete a requirement. Explain the practical burden and the protected
-outcome before calling a requirement excessive. Assess relevant quality requirements using
-the cross-cutting guidance above, without inventing targets or a questionnaire.
+Distinguish necessary obligations, conditional obligations, unknown justification (not permission to delete), and demonstrably excessive demands.
 
 ### Check requirement boundaries and identifiers
 
-Identify observable obligations within each requirement, including those embedded in lists,
-tables and paragraphs. Do not assume the author's headings, existing IDs or requested edit
-location establish suitable boundaries.
+Identify observable obligations across numbered statements, lists, tables, and unnumbered prose. Do not assume headings or existing IDs define clean boundaries.
 
-Before judging the boundaries, make a short working decomposition of the obligations in the
-reviewed scope, including normative tables and unnumbered prose. Associate each obligation
-with its owning requirement or source location. Mark missing ownership rather than inventing
-it. Compare the verdicts the obligations within each affected requirement or statement could
-receive: could one hold while another fails, or could one change without changing the other?
-Use a concrete case where that distinction matters. For effects retained together, establish
-why their conditions and responses define one required behaviour. Make this decomposition inspectable in the existing review result: give a compact map from
-the affected requirements or statements to their obligations and boundary conclusions.
-Group simple items where one explanation applies, but keep every reviewed item's coverage
-identifiable and material unowned obligations visible. Use this map to check coverage before
-reporting the boundary review complete. It is review evidence, not a separate ledger or a
-target requirement count.
+Make a compact, inspectable working decomposition in the review result mapping reviewed statements and normative tables to their obligations, owning locations (marking missing ownership explicitly), and boundary conclusions. Group simple items where one explanation applies, keeping every reviewed item's coverage visible.
 
-Where obligations can succeed, fail, be verified or change independently, assess whether they
-need separate requirement IDs. Keep conditions, exceptions and jointly necessary guarantees
-together where separating them would obscure the required behavior. Do not allocate an ID
-mechanically to every sentence or list item.
-
-Before recommending a split, check whether another requirement already owns the obligation.
-In proposed corrections, replace duplicated rules with references and give distinct obligations
-their own maintained location.
-Where the document uses IDs, check that readers can identify each resulting requirement for
-verification, reference and later revision. Apply [durable identity](#durable-identity) to additions,
-clarifications, splits and replacements. Preserve existing identities, not a fixed total count.
-
-Check that acceptance criteria and examples identify the requirements they verify, including
-cases covering several requirements. Use existing IDs where present and otherwise clear section
-references. Do not require IDs for every assertion or impose a separate traceability table.
-Report bundled obligations, duplicate ownership, ambiguous criterion attribution and affected
-references as findings. Briefly identify the boundary coverage and the revealing cases in the
-existing review result, including material obligations found outside the numbered statements.
-When a plausible split was examined but its effects were retained together, explain the
-combined guarantee. A simple obligation needs no invented split analysis. Distinguish mechanical
-checks of ID uniqueness and reference integrity
-from judgment about suitable boundaries and coverage; an unchanged ID count proves neither.
+Test whether effects within a clause can hold, fail, or change independently using a concrete case. Split independent obligations into separate IDs only after checking whether another requirement already owns the rule; keep coupled conditions, exceptions, and atomic guarantees together and explain why when a plausible split was retained. Apply [durable identity](#durable-identity) to splits and replacements. Check that acceptance criteria reference the requirements they verify (by ID or clear section). Distinguish mechanical ID/link validity from semantic boundary judgment.
 
 ### Check terms and individual obligations
 
-Inspect terms that affect applicability, decisions or outcomes against the governing glossary
-and domain definitions. Identify missing specialist meanings and inconsistent names. Propose
-clarifications in the owning location rather than duplicating shared definitions. Ordinary
-language needs no extra glossary.
+Check outcome-affecting terms against governing glossaries and domain definitions, proposing fixes in the owning location. Check each obligation's actor, object, conditions, exceptions, prohibitions, quantities, units, and time boundaries; preserve permission versus obligation versus prohibition and necessary versus sufficient conditions.
 
-Apply the guidance above to each obligation's actor, object, conditions, required behaviour,
-exceptions and observable result. Check quantities, units and time boundaries. Flag circular
-criteria, hidden assumptions and unsupported thresholds. Preserve the distinctions between
-permission, obligation and prohibition, and between necessary and sufficient conditions.
-Do not invent a business decision to make a rule appear precise.
-
-For each outcome-driving rule, identify whether it applies to an individual member, a subset,
-or the whole assessed subject. Where scope can change the outcome, test a revealing case with
-only part affected. Do not infer an effect on the whole from changes to some members unless
-an applicable governing rule establishes that effect. Distinguish an explicit governing
-condition from an intended condition supplied by the reviewer. If a missing qualification
-permits materially different outcomes, report the decision gap rather than treating it as
-optional wording. Do not demand repeated qualifications when governing definitions already
-settle the scope unambiguously.
+For every outcome-driving rule, check whether it applies to an individual member, a subset, or the whole subject. Test a revealing partial-scope case: never infer a whole-subject effect from a member change unless a governing rule establishes it, and report outcome-changing scope gaps rather than silently qualifying them.
 
 ### Check decision completeness against the objective
 
-For each required outcome, trace the inputs, conditions and business decisions needed to reach
-it. Apply the checks below where a missing distinction could change that outcome, an obligation
-or necessary understanding. Include governing constraints even when they have no visible user benefit.
+For each required outcome, check only the aspects where a missing distinction could change the result or an obligation:
 
 | Aspect | Required check |
 | --- | --- |
-| Subjects and relationships | Identify which people or objects a rule concerns and how they relate. Apply the individual, subset and whole-subject check above. Check cardinality where the number of related subjects changes required behaviour. |
-| Inputs and evidence | Identify necessary inputs and the required response to missing, ambiguous or contradictory information. |
-| Conditions and outcomes | Check whether the conditions distinguish the required outcomes, including exceptions and boundaries. Preserve necessary versus sufficient conditions. |
-| Interacting rules | Find reachable cases where several rules apply. If they demand different results, check whether precedence or another resolution rule settles the result. |
-| Timing | Where timing changes the result, check the trigger, effective time, relevant ordering and interval boundaries. |
-| Responsibilities | Where responsibility affects an obligation or decision, establish who performs the activity, supplies information or decides the result. |
-| Failure and incomplete work | Check whether failed, deferred and incomplete processing are distinguished from completed business outcomes where that distinction matters. |
-| Overall sufficiency | Test whether all stated requirements could hold while the objective still fails. Show the missing obligation with a concrete case. |
+| Subjects and relationships | Check member, subset, and whole-subject scope plus cardinalities that change required behavior. |
+| Inputs and evidence | Identify required inputs and required responses to missing, ambiguous, or contradictory information. |
+| Conditions and outcomes | Check that conditions distinguish required outcomes, exceptions, and boundaries, preserving necessary versus sufficient conditions. |
+| Interacting rules | Find reachable cases where multiple rules apply and verify precedence or conflict resolution. |
+| Timing | Check triggers, effective time, ordering, and inclusive or exclusive interval boundaries. |
+| Responsibilities | Establish who performs the activity, supplies information, or makes the decision. |
+| Failure and incomplete work | Distinguish failed, deferred, and incomplete processing from completed business outcomes where relevant. |
+| Overall sufficiency | Test with a concrete case whether all requirements could hold while the objective still fails. |
 
-Do not seek completeness beyond the objective and governing constraints. A notation having a
-place for a cardinality, actor or deadline does not make that detail necessary. Leave out
-irrelevant relationships and elements; do not report their omission as a requirements defect.
-
-Before reporting a gap, inspect governing definitions, linked rules, accepted decisions and
-relevant examples. Determine whether they already settle the affected case. If not, construct
-a realistic case in which plausible interpretations lead to different outcomes or obligations.
-Explain why the difference matters to the objective or a governing constraint. A missing detail
-is not automatically a consequential gap. An unresolved factual question needs investigation;
-a business choice needs an authorised decision. Neither permits an invented default.
+Inspect governing definitions and accepted decisions before reporting a gap. When a gap remains, construct a realistic case showing how plausible interpretations produce different outcomes. Separate factual questions (investigate) from business choices (ask for an authorized decision).
 
 ### Check combined logic
 
-Trace the relevant activity from its starting conditions to its required observable outcome.
-Check that prerequisites, decisions and exceptions fit together, including truthful reporting
-of incomplete or failed processing where relevant. Outcomes must be distinct or exhaustive
-where the objective requires those properties, not by an assumed universal rule.
+Trace the activity from starting conditions to observable outcomes, checking prerequisites, decisions, exceptions, and truthful reporting of incomplete or failed work. Compare rules acting on the same actors, objects, states, or events; before reporting a contradiction, check source precedence, scope, and explicit exceptions, then cite the conflicting statements and a reachable case. Use [domain-rule review guidance](domain-meaning.md#review) for material ambiguity.
 
-Compare rules that apply to the same actors, objects, states or events, including quantities
-and timing. Before reporting a contradiction, check source precedence, applicability and
-explicit exceptions. Cite the conflicting statements and describe a reachable case in which
-they demand incompatible outcomes under the same conditions. Different outcomes in different
-scopes are not a contradiction. For material ambiguity, show plausible interpretations and
-a case where the difference changes an obligation or observable result; use the
-[domain-rule review guidance](domain-meaning.md#review) for source support and boundary cases.
-Check source fidelity even when no outcomes conflict: permission is not an obligation,
-and a necessary condition alone does not establish sufficient permission.
-An unresolved source conflict remains a finding, not permission to choose a business rule.
-
-Where conditions interact or lifecycle transitions matter, inspect applicable combinations
-and outcomes using the [technique selection aid](models.md#choose-a-technique-for-the-question).
-Assess whether the representations make those rules understandable. Review and Validate report
-inadequate or missing views without editing. During Draft or substantive Revise, selected
-state-transition views follow the [statechart route](models.md#state-transitions).
-Distinguish missing behavior from deliberate
-exclusions, combinations ruled out by governing constraints and behavior explicitly left
-unconstrained. An example of each rule does not establish that their overlaps or remaining
-cases are covered. Check material boundaries, failures, recovery and concurrent events where
-the activity and evidence make them relevant; do not enumerate every imaginable combination.
-For a gap, name the uncovered case, its consequence and the missing fact or product decision.
-Do not fill it with an assumed default or treat silence as permission or prohibition.
+Inspect interacting conditions and lifecycles with the [technique selection aid](models.md#choose-a-technique-for-the-question) (routing state-transition views through [state transitions](models.md#state-transitions) on Draft and Revise). Separate missing behavior from deliberate exclusions and unconstrained behavior; an example per rule never proves overlaps or remaining cases are covered.
 
 ### Test representative cases
 
-Apply the rules to realistic cases and material boundaries, exceptions and combinations.
-Use expected outcomes supported by accepted intent or independent governing sources, not
-derived solely from the wording being tested. Prefer the smallest case that reveals a defect.
-Include missing inputs, conflicting information, failure or recovery when relevant to the
-activity. No fixed case count or exhaustive enumeration is required.
+Apply the rules to small, realistic cases covering normal paths, boundaries, missing or conflicting inputs, exceptions, and recovery, using real source artifacts when available rather than relying only on synthetic examples. Derive expected outcomes from accepted intent or independent governing sources rather than from the wording under test.
 
 ### Check readability and independent comprehension
 
-Check meaning separately from wording. Use the shared writing guidance to inspect document
-order, concrete subjects, clear referents, dense paragraphs and table cells. Put purpose, scope
-and constraints before detail. As reusable domain meaning or substantial examples make obligations
-hard to locate, separate them into their existing artifact locations and provide a short reading
-route. Carry necessary meanings and cross-cutting constraints into selective reading; a split
-does not make them optional. Keep short, self-contained changes together rather than imposing
-a file template or word limit. Give each normative rule one maintained owner, linking instead of
-duplicating it. Preserve useful summaries and clearly illustrative examples that apply the rule
-without changing it.
+Inspect meaning separately from wording using shared writing guidance: place purpose, scope, and constraints before detail, keep actors and referents concrete, and split reusable domain models or large examples into their owning artifact locations with a short reading route when a single file becomes hard to navigate. Keep short changes together and give each normative rule one owner.
 
-A reader with the document and its declared references must be able to explain the objective,
-determine applicable obligations, and reach a supported result or identify the precise unresolved
-fact or choice without the author's conversation history. Where material uncertainty remains,
-an optional reader exercise can test this. Provide the necessary inputs without revealing
-the expected answer. No particular model or separate agent is required for every review.
+A cold reader with the document and its cited references must be able to explain the objective, identify applicable obligations, and reach a supported result (or name the exact unresolved fact or choice) without this chat.
 
 ### Report findings and limits
 
-Use the existing findings mechanism rather than imposing another report format. For each
-material finding, identify its location, defect or uncertainty, concrete consequence, affected
-objective or constraint, and bounded proposed correction. For a consequential decision gap,
-state what the sources establish, what remains undecided, and the concrete case exposing the
-difference. Present available corrections, their consequences and a recommendation. Identify
-which subsequent work depends on resolution and which can proceed independently. State whether
-resolution needs research, clarification or an authorised product decision. Prioritise by effect on outcomes
-and distinguish demonstrated defects, unsupported assumptions and editorial judgments.
-
-State what was examined and what remains unverified. Do not claim completeness or absence
-of contradictions from a few examples, a language check or passing tests. If revision follows,
-recheck changed rules and their interactions against the revealing cases. After substantive expansion,
-also recheck affected requirement boundaries, IDs and acceptance references against their existing
-owners. Approval of content or its location does not waive this check. Review or rewriting
-does not accept new requirements or authorise implementation.
+Use the existing findings format. Prioritize findings by outcome impact, naming location, defect or uncertainty, concrete consequence, affected objective or constraint, and bounded correction (plus options and recommendation for decision gaps). State what was examined, what remains unverified, and which independent work can proceed. Recheck changed rules, boundaries, IDs, and acceptance references after revision.

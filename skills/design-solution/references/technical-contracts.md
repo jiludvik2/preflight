@@ -1,225 +1,61 @@
 # Technical contracts
 
-Write for a reader who needs to understand and implement one coherent concern. Select only the
-materially useful views from the technical content using [model selection](models.md). This includes
-settled responsibilities, interactions, data, lifecycle, recovery, security and compatibility.
-Put each model beside the contract it explains rather than in a detached diagram gallery. A small interface change can be a short operation description; headings serve the content.
+Write for a reader who must understand and implement one coherent concern. Select materially useful views using [model selection](models.md) and place each beside the contract it explains. Headings serve the content; a small interface change can be a short operation description.
 
 ## Compose an implementable contract
 
-Use the [governing terminology and reader context](../SKILL.md#establish-scope-and-authority).
-Explain unfamiliar contract concepts and their practical roles before their fields, encodings or
-mechanics. Scale the following detail to the contract's consequential behavior, not a fixed outline.
+Apply [governing terminology and reader context](../SKILL.md#establish-scope-and-authority). Explain unfamiliar contract concepts and their roles before fields, encodings, or mechanics. Scale detail to consequential behavior:
 
-Connect inputs to the decisions they inform, the component responsible for each action, any records
-retained and the resulting outputs. Explain what those records mean and how later steps use them.
-State normal behavior before exceptions and recovery. Where interpretations could change behavior,
-specify the applicable conditions and rule precedence. If an execution limit depends on a count,
-define what one unit counts, its scope and when that count advances or resets. Do not invent a
-limit or counting rule that the governing sources leave undecided.
-
-Where a design includes a workflow and conceptual model, trace a representative case through
-its consequential steps. Make clear which component coordinates or permits the work and which
-performs it, which conceptual information the step uses, what information or relationship it
-produces or changes, and which later operation or decision uses that output. Explain engineering
-aliases such as "case", "context" or "result" where their relationship to the conceptual model
-is unclear. Use the existing workflow prose or a short table; do not require a separate mapping
-register or CRUD matrix.
-
-At consequential handoffs, distinguish permission, execution, interpretation, state writes and
-result delivery. A component heading does not assign every action beneath it to that component.
-Check those actions against the responsibility model. When an operation interprets, reconciles
-or publishes information, explain its output's meaning and retained basis. Preserve relevant
-distinctions between observations, interpreted claims, conclusions, real-world subjects and
-published records. Do not impose a fixed interpretation pipeline on unrelated designs.
-
-Apply the walkthrough within the requested scope. A focused workflow need not handle every
-conceptual entity, and conceptual models need not include every supporting technical record.
-
-Use an example when it resolves a material ambiguity, such as two conditions applying together or
-a recovery step using a retained result. Check that examples, diagrams and prose describe the same
-rules and exceptions. An example must not silently establish behavior missing from the contract.
-Keep unresolved meanings and decisions explicit with their affected cases. Separate wording-only
-improvements from proposed behavioral changes; editing for clarity does not settle an open choice.
+- Connect inputs to the decisions they inform, the responsible component, retained records (and how later steps use them), and resulting outputs.
+- State normal behavior before exceptions and recovery, making conditions and rule precedence explicit wherever interpretation could change behavior.
+- If an execution limit depends on a count, define what one unit counts, its scope, and when it advances or resets, without inventing undecided limits.
+- **Resource budgets and numeric limits:** Do not invent arbitrary limits. Every memory, page, timeout, or concurrency cap must state three things: (1) its exact component or process scope (never copy a cap from one runtime, such as a PDF parser, onto another, such as a browser), (2) its measurement or hardware derivation, and (3) whether it is a `hard invariant` or an `uncalibrated provisional default`. Uncalibrated defaults cannot block qualification without measurement. Enforce at most one cap per distinct failure mode instead of stacking redundant gates.
+- **Standard vocabularies and complete enums:** Prefer established code sets (HTTP, gRPC, ISO) over bespoke status taxonomies. When referencing a standard enum, either include the full allowed set or state explicitly that the full external standard applies so implementing agents do not treat an inline subset as exhaustive.
+- **Synthetic fixtures cannot silently create scope:** A failure observed only in a synthetic test with no real-corpus evidence is an open scope question for the user, never a silent qualification blocker. Report synthetic stress-test results separately from real-data runs.
+- When a design includes a workflow and conceptual model, trace a representative case showing which component coordinates versus executes, which conceptual information each step reads or writes, and how engineering aliases ("case", "context", "result") map to domain concepts.
+- At consequential handoffs, separate permission, execution, interpretation, state writes, and result delivery (a component heading does not assign every action beneath it). Preserve distinctions between observations, interpreted claims, conclusions, real-world subjects, and published records.
+- Use examples to resolve material ambiguities (interacting conditions, recovery from retained state), keeping examples, diagrams, and prose aligned. Never let an example silently invent missing contract behavior.
 
 ## Internal Python contracts
 
-Choose the representation from how the contract is consumed. Reuse an adequate existing definition
-and follow the repository's conventions. Apply these defaults when defining or revising a contract:
+Choose representation by how callers consume it, reusing adequate existing definitions:
 
-- For ordinary in-process interfaces, use typed signatures and records. Document semantics,
-  invariants and failure behavior in docstrings or existing contract prose. A separate JSON Schema
-  is unnecessary when callers exchange Python values through that interface.
-- For serialized JSON boundaries, use JSON Schema with concise Markdown describing semantics,
-  invariants and failure behavior. This includes model inputs and outputs, subprocess messages,
-  and records persisted as JSON for later consumption. Python dictionaries alone do not imply
-  serialization. Define the schema alongside the prose rather than deferring it to implementation.
-- For HTTP interfaces, follow the [HTTP contract guidance](#http-and-external-contracts).
+- **In-process interfaces:** Use typed signatures and records, with semantics, invariants, and failure behavior in docstrings or contract prose. Skip JSON Schema when callers exchange Python values in-process.
+- **Serialized JSON boundaries:** Use JSON Schema beside concise Markdown for semantics, invariants, and failures (model I/O, subprocess messages, persisted JSON records). Define the schema with the prose rather than deferring it to implementation. Keep LLM-skill orchestration separate from deterministic CLI packages, and keep authored prose out of structured tool JSON contracts.
+- **HTTP interfaces:** Follow [HTTP contract guidance](#http-and-external-contracts).
 
-Give record structure one canonical definition. State which artifact owns it and whether schemas
-are generated from owning types, or types and projections are derived from an owning schema.
-Generate or verify the other representations against that definition. Keep semantics and behavior
-that the structural definition cannot express in the interface's docstrings or companion prose.
-Keep fields and structural constraints in their owning definition rather than duplicating them
-in prose.
-
-When another representation is appropriate, explain how it serves the actual producer and consumer
-and why the default is unnecessary or unsuitable. These defaults do not add an enforcement workflow
-or require a standalone document for every Python function.
+Give each record structure one canonical owner (stating whether schemas derive from types or types derive from schemas), verify derived forms against that owner, and keep structural constraints in the owner instead of duplicating them in prose. Explain any justified exception.
 
 ## Establish execution realization
 
-For consequential execution steps, trace the caller to the actual API, command or process
-that performs the action. Identify the inputs, returned or retained results, completion signal
-and constraints needed by the next step. Name the owner of invocation and recovery. Detail
-only the execution dependencies that affect feasibility or the contract, not every internal call.
+For consequential execution steps, trace the caller to the real API, command, or process performing the work, naming inputs, outputs or retained records, completion signal, constraints, and recovery owner. Keep instruction packages, interface adapters, and executable runtimes distinct; a package name or diagram arrow does not prove a process exists or runs in the target host.
 
-Distinguish an instruction package that guides an agent, an adapter that connects interfaces,
-and an executable runtime that performs work. A package name or an arrow to a tool does not
-establish that the required process exists or runs in the proposed host. Explain the connection
-or leave its realization unresolved rather than implying autonomous execution.
-
-Separate documented capability, local availability, tested integration and suitability for the
-intended workload and constraints. Inspect relevant entrypoints, manifests, documentation and
-retained output. Use bounded permitted checks to resolve consequential uncertainty. A local
-command check can establish availability without proving integration or suitability. Do not
-introduce a paid call, installation or external mutation as a prerequisite without authorization.
-Report the
-remaining uncertainty and the smallest permitted check that would resolve it.
+Separate documented capability, local availability, tested integration, and workload suitability. Inspect entrypoints, manifests, docs, and retained output, and use permitted local checks to resolve consequential uncertainty without introducing unauthorized paid calls, installs, or mutations. Report remaining uncertainty and the smallest permitted check that resolves it.
 
 ## Establish scope and obligations
 
-Trace material behavior to accepted requirements, domain definitions, decisions and architecture.
-Keep that mapping in this design or contract, using relevant source IDs, scopes and governing
-revisions where needed. A concise explanation can suffice; no reciprocal upstream list or
-traceability matrix is required unless repository policy requires one.
-For each new persisted structure, cross-component/public interface, transition, trust rule,
-aggregation, compatibility or recovery mechanism, establish who owns its meaning and whether
-this design is authorized to propose it. Inspect negative scope as well as positive scope.
-Plans can schedule such mechanisms but cannot invent them to repair missing design authority.
+Link material behavior to governing requirements, domain definitions, ADRs, and architecture (inspecting negative scope as well as positive scope). For every new persisted structure, public or cross-component interface, transition, trust rule, aggregation, compatibility rule, or recovery mechanism, confirm who owns its meaning and whether this design may propose it. Plans cannot invent missing design authority.
 
-Define inputs, outputs, invariants, normal behavior and material failure paths precisely
-enough to implement without making new product or architecture decisions. Cover concurrency,
-idempotency, persistence, recovery and compatibility only where consequential. Do not infer
-production automation from prototype code that depended on human judgment. Preserve tested
-behavior and provenance or explain intended corrections and transfer obligations.
+Define inputs, outputs, invariants, normal behavior, and material failure paths precisely enough to implement without new product or architectural decisions. Cover concurrency, idempotency, persistence, recovery, and compatibility where consequential. Never infer production automation from prototypes that relied on human judgment.
 
-Check contracts together. Does a producer supply what its consumer needs? Do states and
-failure results agree across components? Does the design fit responsibility boundaries and
-interface ownership? If not, propose the architectural change in its proper artifact.
-Acceptance of a design does not accept an unresolved ADR, domain rule or requirement.
-
-Where interpretation could materially change behavior, establish a discriminating example
-from governing requirements or an accepted decision. State its expected meaning and consumer
-disposition before treating implementation output as the expected result. Check that legitimate
-results, including incomplete results, can be represented truthfully. Distinguish an inadequate
-representation from a producer failing to follow an adequate contract. All layers can agree on
-the same wrong interpretation; agreement alone does not settle the meaning.
-
-Give each material rule one owner and link its realizations in instructions, types, schemas and
-validators. Identify which constraints generation enforces, which later checks enforce, and which
-need substantive judgment. A generated schema does not establish semantic correctness. Treat a
-downstream transformation that emits replacement records as another producer, even when its input
-was valid.
-
-Keep inherited verification policy intact. Define what observations would demonstrate each
-material contract, including important negative cases. Preserve any mandated assurance level
-or independence instead of replacing it with generic “add tests.” Execution work binds these
-obligations to commands, test files and run evidence. Do not invent whole-system obligations
-solely to make this design's validation seem complete.
-
-For each material ambiguity, preserve the governing meaning, representative input, expected
-interpretation and disposition, affected producer/consumer path, and observation needed to prove
-correct handling. Use existing prose or tests; no fixed case count or separate document is required.
-Include a relevant distinction or adverse case where it could defeat the intended behavior.
-Structural checks and constructed consumer examples do not establish live producer reliability.
-Carry untested behavior and unresolved expected results into the handoff as such.
+Check contracts together across producers and consumers (states, failure codes, responsibilities). For material ambiguities, include a discriminating example derived from governing sources with expected disposition, ensuring incomplete results can be represented truthfully. Give each rule one owner, distinguish what generation enforces versus runtime checks versus human judgment, and treat any downstream transformation emitting replacement records as a new producer. Preserve inherited verification obligations and assurance levels rather than replacing them with generic "add tests", keeping untested producer reliability explicit in handoff.
 
 ## Make contract review coverage inspectable
 
-When reviewing technical-contract completeness or the boundaries of its guarantees, identify the
-observable guarantees within the requested scope, including normative tables and unnumbered prose.
-In the existing review result, relate the examined clauses to their guarantees, owning locations
-and conclusions. Group simple clauses where one explanation applies, while keeping their coverage
-identifiable and material missing guarantees or owners visible. A list of headings or valid links
-does not establish semantic coverage. This adds no permanent register, ID scheme or review stage.
+When reviewing contract completeness or guarantee boundaries, map examined clauses (including tables and unnumbered prose) in the review result to their observable guarantees, owners, verification observations, and conclusions. Group simple clauses while keeping coverage and missing owners visible; valid headings or links do not prove semantic coverage.
 
-For a clause with several effects, use a concrete case to test whether they can hold or fail
-independently. Durability before acknowledgement and duplicate suppression after retry can fail
-independently. Preserve coupled guarantees where their condition and effects define one response,
-such as rejecting a conflicting retry without changing the original result. Explain material
-boundary conclusions without requiring a separate clause or document for every effect.
-Relate the guarantees to the observations that would demonstrate them, using the existing
-verification guidance. Distinguish proposed verification from evidence of an executed check.
-
-An initial whole-contract review covers the proposed guarantees within that scope. Revision and
-correction checks cover changed meaning, affected guarantees and unresolved findings, even when
-headings or identifiers stay unchanged. A bounded Validate stays within its named properties and
-direct consequences. ADR obligation admission remains with the [decision guidance](decisions.md).
+Test multi-effect clauses with a concrete case to see whether effects can hold or fail independently (for example durability before acknowledgement versus duplicate suppression on retry), while preserving coupled atomic guarantees. Initial review covers whole-contract scope; revision and correction checks cover changed meaning, affected guarantees, and unresolved findings. ADR rule admission stays in [decision guidance](decisions.md).
 
 ## HTTP and external contracts
 
-Keep wire behavior in the established API contract, using OpenAPI when appropriate. Define
-the operation's purpose and authority, request/response shapes, validation, status and public
-error semantics, authorization boundary and relevant version/compatibility rules. Show useful
-examples without inventing settled domain meaning from an existing endpoint name.
+Keep wire behavior in the established API contract (such as OpenAPI): purpose, authority, request and response shapes, validation, status and error semantics, authorization boundary, and version/compatibility rules. Use [artifact conventions](../../../shared/artifacts.md) for API family IDs (compatible evolution keeps the family ID).
 
-Use [artifact conventions](../../../shared/artifacts.md) for each API family's stable ID and
-location. Compatible evolution retains the family ID. Allocate another only for independently
-governed authority, ownership, lifecycle or consumers, not merely a new wire version.
+Without a repository convention, pair `api-contract.md` (rationale, `contract_paths`, lifecycle metadata per [default front matter](../../../shared/artifacts.md#default-front-matter)) beside `openapi.yaml` or coexisting `openapi-vN.yaml` files without duplicating operations or hand-editing generated OpenAPI specs. Keep availability (`planned`, `active`, `deprecated`, `retired`) separate from acceptance.
 
-Without an established lifecycle mechanism, keep `api-contract.md` beside `openapi.yaml` or
-coexisting `openapi-vN.yaml` files. The companion records rationale, contract paths, lifecycle,
-accepted revision and evidence, or proposal baseline. Do not duplicate operations and schemas.
-Use the shared [API companion front matter](../../../shared/artifacts.md#default-front-matter)
-when there is no repository convention.
-OpenAPI remains the wire contract, with `info.version` for the published wire version.
-Availability such as `planned`, `active`, `deprecated` or `retired` is separate from acceptance.
-Describe version coexistence or replacement explicitly when relevant.
-
-When OpenAPI is generated, edit the owning source and follow its publication process. Do not
-hand-edit or independently accept generated files, or add custom lifecycle fields to OpenAPI.
-
-For a change to an existing API, compare the affected behavior with its accepted baseline and
-known consumer expectations. Explain which changes are compatible, breaking or not yet
-established, why, and which consumers are affected or unexamined. Include changes in meaning,
-units, errors and authorization, not only wire shape. Record material impact and the needed
-disposition in the existing contract rationale or operation result; a short note can suffice.
-An uninspected consumer or a passing schema check does not establish compatibility.
-
-Permission to edit, authorization for a compatibility break and acceptance are separate. Keep
-an unauthorized break proposed and identify the decision and any migration, deprecation or
-versioning work needed before dependent delivery can proceed. Acceptance alone does not
-authorize implementation, deployment or migration execution. Editorial changes with no
-contract effect do not require a new compatibility assessment.
-
-Reuse repository validators and report unavailable checks rather than installing tools.
-Check the composed contract when tooling supports it. Passing syntax checks does not prove
-semantic completeness or acceptance.
+For API changes, compare against the accepted baseline and known consumers across meaning, units, errors, authorization, and wire shape. Classify changes as compatible, breaking, or unestablished, noting uninspected consumers. Keep unauthorized breaks proposed with required migration or versioning decisions. Run available repository validators without installing tools, remembering syntax validity does not establish compatibility or acceptance.
 
 ## Changes and completion
 
-Apply the entrypoint's [revision and comprehension checks](../SKILL.md#draft-or-revise).
-Read [artifact lifecycle](../../../shared/artifacts.md) before changing accepted designs. Examine the resulting combined
-design, not only the patch: changed responsibilities, producer/consumer contracts, models,
-failure paths and verification obligations must still describe one integrated solution.
-An amendment is not complete merely because each added section is individually plausible.
+Apply [revision and comprehension checks](../SKILL.md#draft-or-revise) and [artifact lifecycle](../../../shared/artifacts.md). Inspect the combined resulting design, not just the patch: responsibilities, contracts, models, failures, and verification obligations must form one coherent solution. Assess requirements coverage and design coherence separately.
 
-Assess requirements coverage and design coherence separately. Distinguish missing required
-behavior from behavior that is supported but insufficiently explained across responsibilities,
-workflow and data models.
-
-Follow each changed name, responsibility, owner, hosting choice or interface through affected
-current prose, contracts and diagrams. Find dependencies by their relationships as well as names,
-including references that do not link back. Compare who calls whom, who owns state, where work
-runs and what each interface supplies. A global rename alone cannot correct a missing call or
-wrong owner. Update the permitted affected artifacts and repeat the relevant consistency checks.
-Preserve historical records and accepted baselines under their lifecycle rules. Report any
-out-of-scope dependency, remaining contradiction and responsible owner instead of silently
-editing it or claiming closure. In Review, identify these consequences without revising artifacts.
-
-Check every explicit requested output and distinguish a useful proposed contract from
-accepted implementation authority. Report missing facts, missing proposals, unresolved
-choices and content awaiting acceptance with concrete next actions. Independent work may
-continue. A broad Review remains read-only; bounded Validate does not grow into unrelated
-contract checks or repairs.
+Trace every changed name, responsibility, owner, host, or interface through current prose, contracts, and diagrams (by relationship as well as name, including unlinked callers). Update permitted artifacts, recheck consistency, and report out-of-scope contradictions to their owner instead of editing them silently.

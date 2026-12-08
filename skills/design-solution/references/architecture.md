@@ -1,51 +1,16 @@
 # Architecture and decomposition
 
-Start with the required outcomes, domain responsibilities and material constraints. Use
-aggregates, invariants and business capabilities as candidate boundaries, then test them
-against technical coupling, consistency, failure isolation, security and change needs.
-Domain boundaries inform components; they do not automatically require separate services.
-Use established context relationships and their meaning, decision-ownership and information
-constraints when assessing technical boundaries. Return missing semantic decisions to define-change.
-A domain context map describes relationships between domain meanings. The C4 system-context view
-below describes a system and its external interactions; neither substitutes for the other.
-Distinguish the system of interest, logical responsibility boundaries, runtime processes,
-storage ownership and deployment units. Explain which boundaries coincide and why. A logical
-component need not have its own process, host or store. Existing scaffolding or persistent data
-establishes present implementation, not a requirement for the target deployment.
+Start from required outcomes, domain responsibilities, and material constraints. Use aggregates, invariants, and business capabilities as candidate boundaries, then test them against coupling, consistency, failure isolation, security, and change needs. Domain boundaries inform components without requiring one service per context. Preserve context relationships, decision ownership, and information restrictions from `define-change`, returning missing semantic decisions upstream.
 
-For recovery, use the shared [purpose and maintenance guidance](../../../shared/artifacts.md#purpose-and-maintenance)
-to describe the inspected architecture without making it a target contract. Separate substantial
-current and target architectures during migration, with their purposes and relationship explicit.
-Keep file catalogues, function signatures and commands in implementation references unless a
-detail explains an architectural choice. Architecture describes context, responsibilities,
-boundaries, interfaces, dependencies and material technology roles.
+Keep the system of interest, logical responsibility boundaries, runtime processes, storage ownership, and deployment units distinct, explaining where boundaries coincide and why. Existing scaffolding establishes current implementation, not a target deployment requirement. Separate substantial current and target architectures during migration, using [purpose and maintenance guidance](../../../shared/artifacts.md#purpose-and-maintenance) for as-built recovery. Keep file catalogues, function signatures, and commands out of architecture unless they explain an architectural choice.
 
 ## System context
 
-Every document classified as architecture that you create or revise must have a "System context"
-section near the beginning, with an embedded editable diagram and a brief statement of its scope.
-Classify artifacts by their purpose and repository conventions. This does not require an architecture
-document for every change or migration of unrelated existing documents. A link alone does not satisfy
-the requirement; reuse an authoritative view by including its relevant diagram and citing its source.
+Every architecture document you create or revise must include a "System context" section near the beginning with an embedded editable diagram and a brief scope statement (a link alone is insufficient; reuse an authoritative view by embedding its relevant diagram and citing its source).
 
-Use a C4 system context view. Identify the system of interest, people or roles, consuming applications
-and relevant external systems. Label interactions with their purpose and direction. Show evidenced
-paths: when an operator uses an application that calls a library, show operator to application to
-library, not an unsupported direct operator-to-library relationship. For a library, label its logical
-boundary without implying a separately deployed service. Keep internal components and deployment
-details out of this view; put any needed decomposition elsewhere in the document.
+Use Mermaid `C4Context` to show the system of interest, people or roles, consuming applications, and external systems with purposeful, directed relationships. Show evidenced paths (for example operator to application to library, never an unsupported direct link) and label a library's logical boundary without implying a deployed service. Keep internal components and deployment details out of this view. Distinguish current, proposed, and unresolved relationships with labels or a legend, and check the view against boundaries, responsibilities, and a representative path. Apply [connector-layout checks](models.md#keep-connectors-traceable) to the rendered diagram.
 
-Distinguish current, proposed and unresolved relationships with labels or a clear legend. Do not
-invent interactions to complete the picture. Use the [models guidance](models.md) for notation,
-fallback conditions and validation. Check the context against the document's
-boundaries, responsibilities and interfaces, then trace one representative usage path through both.
-Report unsupported or conflicting relationships rather than silently settling them in the diagram.
-Apply the [connector-layout checks](models.md#keep-connectors-traceable) to the rendered context
-view. Revise avoidable box intersections, overlapping connectors and crossings before completion;
-preserve every material relationship and report any unresolved visual-check limitation.
-
-For example, this context covers the capacity library and its current callers. The library's
-boundary is logical; it is not a separately deployed service.
+Example (logical, non-deployed library boundary):
 
 ```mermaid
 C4Context
@@ -57,79 +22,20 @@ C4Context
 	UpdateRelStyle(planner, scheduling, $offsetX="-25", $offsetY="-75")
 ```
 
-For an as-built context, support current relationships with inspected implementation and state
-its evidence limits. For a target context, distinguish governing commitments from explicitly
-proposed relationships.
-
 ## Responsibilities and decomposition
 
-Name each necessary component's responsibility, owned information and decisions, provided
-and required interfaces, and dependency direction. Explain cross-boundary workflows and
-trust crossings. Identify what already exists, what changes and what remains an assumption.
-Do not infer missing contracts from boxes and arrows or specify all internal designs upfront.
+For each necessary component, state its responsibility as owned behaviors and decisions (never an inventory of managed data), owned information, provided and required interfaces, dependency direction, and trust crossings. Derive target functional boundaries from governing requirements before mapping existing skills, modules, or tools so current packaging does not anchor the decomposition. Inspect target platform native capabilities (such as built-in checklists, workflows, or queues) before designing custom adapters. Distinguish existing elements, proposed changes, and assumptions.
 
-When proposing or materially reconsidering a consequential boundary, compare credible alternatives
-before settling the split.
-Trace the same representative workflow through each, including inputs, completion, retained
-state and recovery after interruption or partial failure. Include material operating work,
-such as configuration, credentials, deployment, monitoring and restoration, where it affects
-that workflow. Compare the total burden within components, between components and during
-recovery. Fewer boxes or shorter local code alone does not establish a simpler solution.
-Check whether interfaces provide complete useful operations or make callers coordinate another
-component's internal steps. Explain which burden moves rather than implying that it disappears.
-Use as many alternatives and components as the decision needs, without a fixed count.
+When proposing or materially changing a consequential boundary, compare credible alternatives by tracing the same representative workflow through each, including inputs, completion, retained state, recovery after interruption or partial failure, and operating burden (configuration, credentials, deployment, monitoring, restoration). When preserving an existing boundary forces awkward indirection, proactively present a cleaner boundary change as an explicit option rather than working around the old split. Compare total burden inside components, across boundaries, and during recovery; fewer boxes or shorter local code alone does not prove simplicity. Check whether interfaces offer complete operations rather than making callers coordinate internal steps. Justify independent hosting through evidenced isolation, access, resource, availability, or change needs.
 
-Justify independent hosting through evidenced isolation, access, resource, availability or
-change needs. Storage-oriented components and multiple consumers can be appropriate. Judge
-the responsibilities, contracts and operational consequences rather than rejecting those
-shapes. Separate a justified deployment constraint from an optional logical decomposition.
+Cite governing requirements, domain meanings, and accepted ADRs without cataloguing every downstream design or test. A private module change within an accepted architectural responsibility needs no architectural revision; a change to accepted responsibility ownership, permitted dependencies, public behavior, compatibility, security, or governing verification must be assessed in the owning architecture or contract (and rechecked against the system context).
 
-Cite any requirements, domain meanings and accepted ADR commitments that govern these
-boundaries. Architecture explains their structural consequences; it need not catalogue every
-implementing design or test. New downstream documents alone do not change the architecture.
-
-A scoped design should fit the accepted component map. A change to private modules or interfaces
-within the same accepted architectural responsibility does not by itself require an architectural
-revision or separate assessment. Assess proposed changes to accepted responsibility or interface
-ownership, permitted dependencies, public behavior, compatibility, security obligations or governing
-verification requirements in the owning architecture or technical contract, even when the changed
-code is private. Architectural changes still require checking consistency of the system context view.
-Reuse already accepted changes without reopening acceptance; verify that implementation satisfies
-them. An explicitly requested design or architecture review still receives its requested assessment.
-
-A new interface specified by the design needs its provider, consumers, contract and relevant
-failure behavior; implementation signatures can follow later.
-
-When decomposition is requested, favor independently valuable and verifiable increments.
-Respect authority and correctness first, then a coherent usable outcome, then independence.
-Keep an increment within architecture/domain boundaries where that avoids needless coupling.
-A necessary cross-boundary end-to-end slice is better than isolated components that deliver
-nothing. State the prerequisite contract or genuine dependency instead of claiming parallelism
-from different filenames. Shared state, migration order and integration proof matter.
-The execution lead owns scheduling and detailed work packages, not this reference.
+When decomposition into increments is requested, prioritize authority and correctness first, then a coherent usable outcome, then independence. State real contract, shared-state, and migration dependencies rather than inferring parallelism from filenames. Leave scheduling to the execution lead.
 
 ## Technology authority
 
-Inspect repository ADR policy and precedent before calling a dependency an implementation
-detail. Policy determines granularity. Otherwise a main technology is a selected runtime,
-framework, storage/processing engine, acquisition/browser tool, parser, validation system or
-build/deployment tool that supplies a material capability or operating constraint. Include
-consequential production fallbacks. Test-only tools, transitive dependencies, incidental
-helpers, unadopted experiments and routine upgrades do not automatically require ADRs.
+Follow repository ADR policy first. Otherwise a main technology is a runtime, framework, storage or processing engine, acquisition or browser tool, parser, validation system, or build/deployment tool supplying a material capability or operating constraint (including consequential production fallbacks). Test-only tools, transitive dependencies, incidental helpers, unadopted experiments, and routine upgrades do not automatically require ADRs.
 
-For each new or materially changed main technology role, connect technology and role to
-affected scope and the applicable ADR/status. Keep this in the design or working evidence
-only when relevant, not a central registry. Search ADRs by name, capability, role and scope.
-Accepted coverage can govern repeated use within the same role and scope. Independently
-replaceable material roles require their own decision coverage; a new role is not covered
-merely because the package name matches. A version is a decision only if its constraints are.
+For each new or materially changed main technology role, map technology, role, and scope to the governing ADR and status (search ADRs by name, capability, role, and scope; a new role is not covered merely because the package name matches). Missing or proposed required ADR coverage blocks dependent implementation, not proposal work; an accepted design never substitutes for a required ADR.
 
-Missing or proposed required ADR coverage blocks the affected implementation, not continued
-proposal work. An accepted design cannot substitute for a required accepted ADR. Report
-conflicts and excluded scopes instead of settling them in design prose.
-
-Distinguish adoption evidence from rationale. “Not adopted” means the inspected production
-scope does not use it; “rejected” needs a recorded decision; “replaced” needs a successor in
-the same role; “abandoned” needs evidence work stopped; “experimental” means limited to that
-scope. Absence alone does not prove rejection. Do not require exact versions in ADRs unless
-architecturally relevant. Implementation drift is checked by the execution lead at handoff.
+Distinguish adoption evidence from rationale: "not adopted" means absent from inspected production scope, "rejected" requires a recorded decision, "replaced" requires a successor in that role, "abandoned" requires evidence work stopped, and "experimental" means limited to that scope. Omit exact versions from ADRs unless architecturally relevant.
