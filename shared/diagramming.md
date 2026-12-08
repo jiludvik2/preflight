@@ -22,7 +22,7 @@ Keep editable source (repository-supported Mermaid for diagrams, Markdown for ta
 
 1. **Semantic fidelity:** Checked against governing sources, related views, and revealing boundary cases (with coverage limits).
 2. **Syntax validity:** Checked on the exact embedded diagram source or table in the final document.
-3. **Rendering and visual inspection:** Readable labels, no clipping or box overlap, and traceable connectors using an available local renderer (never install a renderer merely to model; keep temporary renders out of deliverables unless requested).
+3. **Rendering and visual inspection:** Readable labels, no clipping or box overlap, and traceable connectors using an available local renderer. Never install a renderer merely to model, and keep temporary renders out of deliverables unless requested. In non-vision CLI turns, either rasterize rendered SVGs to inspect them visually or report Layer 3 visual layout inspection as unperformed. Never guess layout coordinates or `UpdateRelStyle` pixel offsets.
 4. **Target-viewer compatibility:** Checked in the intended publication viewer when relevant.
 
 Repeat affected checks after edits. When rendering tools are unavailable, report visual checks unperformed without calling settled semantics incomplete. Explicitly requested rendered output remains unmet until supplied. Formal verification and executable decision engines are outside these preparation skills.

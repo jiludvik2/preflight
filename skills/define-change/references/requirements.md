@@ -14,7 +14,7 @@ Honor requested formats and project conventions. During Draft and substantive Re
 
 Acceptance examples should cover normal, boundary, and failure cases from the user's or external consumer's perspective while keeping the governing rule explicit. For open-world ingestion or classification rules, inspect real source artifacts before finalizing obligations and settle three properties explicitly: (1) whether decisive facts span multiple dated records over time rather than a single snapshot, (2) the burden-of-proof direction (whether evidence must prove the condition holds or prove an interruption or violation), and (3) false-positive versus false-negative tolerance (recall versus precision). Gherkin states preconditions, events, and observable outcomes without prescribing UI mechanics unless required; Gherkin text alone does not prove an executable test exists. Separate inspectable repository facts from open product choices, and propose independently valuable slices only when helpful.
 
-When an architectural choice introduces a new external boundary or separate persistent store, check whether new observable failure, retry, or recovery edge cases require updating requirements and acceptance criteria rather than assuming requirements stay unchanged.
+For [upstream boundary changes](../../../shared/principles.md#upstream-changes-and-return-checks), verify whether affected acceptance criteria need updates.
 
 ## Durable identity
 

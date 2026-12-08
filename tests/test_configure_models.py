@@ -80,32 +80,27 @@ class ConfigurationTests(unittest.TestCase):
         self.assertFalse(self.target.parent.exists())
         self.assertFalse(self.user.parent.exists())
         self.assertEqual(before, self.defaults.read_bytes())
-        self.assertEqual(104, len(result["assignments"]))
-        self.assertEqual(
-            {"baseline", "optimised"}, {a["profile"] for a in result["assignments"]}
-        )
+        self.assertEqual(52, len(result["assignments"]))
+        self.assertTrue(all("profile" not in a for a in result["assignments"]))
         self.assertEqual(
             {None, "routine", "complex", "high-risk"},
             {a["complexity"] for a in result["assignments"]},
         )
         self.assertEqual({"available"}, {a["model"] for a in result["assignments"]})
 
-    def test_new_project_inherits_user_customization_and_profile(self):
+    def test_new_project_inherits_user_customization(self):
         self.config(
             self.user,
-            "version: 2\nprofile: optimised\ndefaults:\n  reasoning_effort: high\n"
-            "profiles:\n  baseline:\n    workflows:\n      domain:\n        roles:\n          author:\n            reasoning_effort: medium\n",
+            "version: 2\ndefaults:\n  reasoning_effort: high\n"
+            "workflows:\n  domain:\n    roles:\n      author:\n        reasoning_effort: medium\n",
         )
         self.save_plan(self.preview({"standard": "available"}))
         configure.write_plan(self.plan, self.catalog)
         result = configure.read_yaml(self.target)
-        self.assertEqual("optimised", result["profile"])
         self.assertEqual("high", result["defaults"]["reasoning_effort"])
         self.assertEqual(
             "medium",
-            result["profiles"]["baseline"]["workflows"]["domain"]["roles"]["author"][
-                "reasoning_effort"
-            ],
+            result["workflows"]["domain"]["roles"]["author"]["reasoning_effort"],
         )
 
     def test_project_override_does_not_merge_user_override(self):
@@ -123,7 +118,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual("version: 2\n", self.target.read_text())
 
     def test_existing_file_backup_is_exact_and_update_preserves_mode(self):
-        original = b"# custom comment\nversion: 2\nprofile: optimised\n"
+        original = b"# custom comment\nversion: 2\n"
         self.target.parent.mkdir()
         self.target.write_bytes(original)
         self.target.chmod(0o640)
@@ -235,29 +230,32 @@ class ConfigurationTests(unittest.TestCase):
                     target=target,
                 )
 
-    def test_inactive_profile_and_unspecified_complexity_are_checked(self):
-        for override in (
-            "version: 2\nprofiles:\n  optimised:\n    defaults: {reasoning_effort: ultra}\n",
+    def test_unspecified_complexity_and_removed_profiles_fail_closed(self):
+        self.config(
+            self.target,
             "version: 2\nworkflows:\n  domain:\n    roles:\n      author:\n        reasoning_effort: ultra\n",
-        ):
-            self.config(self.target, override)
-            with self.assertRaisesRegex(configure.ConfigError, "does not support"):
-                self.preview()
+        )
+        with self.assertRaisesRegex(configure.ConfigError, "does not support"):
+            self.preview()
+        for legacy in ("version: 2\nprofile: baseline\n", "version: 2\nprofiles: {}\n"):
+            with self.subTest(legacy=legacy):
+                self.config(self.target, legacy)
+                with self.assertRaises(configure.ConfigError):
+                    self.preview()
 
     def test_explicit_effort_leaf_edit_and_unknown_alias_path(self):
         result = self.preview(
-            efforts={
-                "profiles.optimised.workflows.domain.roles.author.reasoning_effort": "medium"
-            }
+            efforts={"workflows.domain.roles.author.reasoning_effort": "medium"}
         )
         selected = [
             a
             for a in result["assignments"]
-            if a["profile"] == "optimised"
-            and a["workflow"] == "domain"
+            if a["workflow"] == "domain"
             and a["role"] == "author"
             and a["complexity"] is None
         ]
+        self.assertEqual(1, len(selected))
+        self.assertNotIn("profile", selected[0])
         self.assertEqual("medium", selected[0]["reasoning_effort"])
         with self.assertRaisesRegex(configure.ConfigError, "unknown model alias"):
             self.preview({"typo": "available"})
@@ -333,11 +331,14 @@ class ConfigurationTests(unittest.TestCase):
         if not alias.is_symlink() or alias.resolve() != destination:
             self.skipTest("verified macOS /var system alias is unavailable")
         control = alias / "tmp" / self.root.name / "model-roles.yaml"
-        self.assertFalse(control.parent.exists())
-        self.assertEqual(
-            {"path": str(control), "sha256": None}, configure.snapshot(control)
-        )
-        self.assertFalse(control.parent.exists())
+        try:
+            self.assertFalse(control.parent.exists())
+            self.assertEqual(
+                {"path": str(control), "sha256": None}, configure.snapshot(control)
+            )
+            self.assertFalse(control.parent.exists())
+        except PermissionError:
+            self.skipTest("sandbox denies access to /var/tmp")
 
     def test_writer_lock_refuses_update_without_overwriting(self):
         self.config(self.target, "version: 2\n")
@@ -459,6 +460,98 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("user-confirmed JSON catalog", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         self.assertFalse((self.root / "new.json").exists())
+
+    def test_antigravity_discover_explains_manual_path_without_writing(self):
+        result = self.cli(
+            "discover", "--runtime", "antigravity", "--output", self.root / "new.json"
+        )
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("user-confirmed JSON catalog", result.stderr)
+        self.assertIn("reasoning_effort_unsupported", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse((self.root / "new.json").exists())
+
+    def test_antigravity_tier_catalog_previews_writes_warns_and_checks_provenance(self):
+        self.catalog_data.update(runtime="antigravity", provenance="user-confirmed")
+        self.catalog_data["models"] = [
+            {"selector": "inherit", "reasoning_effort_unsupported": True},
+            {
+                "selector": "pro",
+                "reasoning_effort_unsupported": True,
+                "supported_reasoning_efforts": [],
+            },
+        ]
+        self.save_catalog()
+        plan = self.preview({"standard": "inherit", "judgment": "pro"})
+        self.assertEqual("antigravity", plan["runtime"])
+        self.assertEqual({"inherit", "pro"}, {a["model"] for a in plan["assignments"]})
+        self.assertIn(
+            "Runtime antigravity does not accept reasoning_effort; dispatch omits reasoning_effort and applies only the model selector.",
+            plan["warnings"],
+        )
+        self.save_plan(plan)
+        written = configure.write_plan(self.plan, self.catalog)
+        self.assertEqual("written", written["status"])
+        self.assertEqual(
+            {"standard": "inherit", "judgment": "pro"},
+            configure.read_yaml(self.target)["models"],
+        )
+        self.catalog_data["provenance"] = "codex-app-server"
+        self.save_catalog()
+        with self.assertRaisesRegex(configure.ConfigError, "user-confirmed"):
+            self.preview({"standard": "inherit", "judgment": "pro"})
+
+    def test_antigravity_empty_efforts_without_unsupported_flag_fails_closed(self):
+        self.catalog_data.update(runtime="antigravity", provenance="user-confirmed")
+        self.catalog_data["models"] = [
+            {"selector": "inherit", "supported_reasoning_efforts": []},
+            {"selector": "pro", "supported_reasoning_efforts": []},
+        ]
+        self.save_catalog()
+        with self.assertRaisesRegex(configure.ConfigError, "does not support"):
+            self.preview({"standard": "inherit", "judgment": "pro"})
+
+    def test_antigravity_reasoning_effort_unsupported_validation_errors(self):
+        self.catalog_data.update(runtime="antigravity", provenance="user-confirmed")
+        for invalid in (
+            {
+                "selector": "inherit",
+                "reasoning_effort_unsupported": True,
+                "supported_reasoning_efforts": ["high"],
+            },
+            {
+                "selector": "inherit",
+                "reasoning_effort_unsupported": True,
+                "supported_reasoning_efforts": "high",
+            },
+            {
+                "selector": "inherit",
+                "reasoning_effort_unsupported": True,
+                "supported_reasoning_efforts": None,
+            },
+        ):
+            with self.subTest(invalid=invalid):
+                self.catalog_data["models"] = [invalid]
+                self.save_catalog()
+                with self.assertRaisesRegex(configure.ConfigError, "cannot combine"):
+                    self.preview({"standard": "inherit", "judgment": "inherit"})
+
+        self.catalog_data["models"] = [
+            {"selector": "inherit", "reasoning_effort_unsupported": "yes"}
+        ]
+        self.save_catalog()
+        with self.assertRaisesRegex(configure.ConfigError, "boolean"):
+            self.preview({"standard": "inherit", "judgment": "inherit"})
+
+        for runtime in ("codex", "claude-code"):
+            with self.subTest(runtime=runtime):
+                self.catalog_data.update(runtime=runtime, provenance="user-confirmed")
+                self.catalog_data["models"] = [
+                    {"selector": "inherit", "reasoning_effort_unsupported": True}
+                ]
+                self.save_catalog()
+                with self.assertRaisesRegex(configure.ConfigError, "tier-only"):
+                    self.preview({"standard": "inherit", "judgment": "inherit"})
 
 
 class CodexDiscoveryTests(unittest.TestCase):

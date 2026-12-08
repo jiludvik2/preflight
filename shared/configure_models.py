@@ -25,7 +25,7 @@ from resolve_model import (
     ConfigError,
     assignment_values,
     default_path,
-    effective_profiles,
+    effective_config,
     mapping,
     nonempty,
     read_yaml,
@@ -33,6 +33,7 @@ from resolve_model import (
 )
 
 MAX_BYTES = 2 * 1024 * 1024
+RUNTIMES = ("codex", "claude-code", "antigravity")
 SYSTEM_DIRECTORY_ALIASES = {
     Path("/tmp"): Path("/private/tmp"),
     Path("/var"): Path("/private/var"),
@@ -86,11 +87,11 @@ def read_json(path: Path) -> dict[str, Any]:
         raise ConfigError(f"invalid JSON document: {path}") from error
 
 
-def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str]]:
+def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str] | None]:
     if type(catalog.get("version")) is not int or catalog["version"] != 1:
         raise ConfigError("catalog.version must be 1")
-    if catalog.get("runtime") not in ("codex", "claude-code"):
-        raise ConfigError("catalog.runtime must be codex or claude-code")
+    if catalog.get("runtime") not in RUNTIMES:
+        raise ConfigError(f"catalog.runtime must be one of: {', '.join(RUNTIMES)}")
     observed_at = nonempty(catalog.get("observed_at"), "catalog.observed_at")
     try:
         if (
@@ -115,23 +116,52 @@ def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str]]:
         raise ConfigError(
             "catalog.provenance must be codex-app-server or user-confirmed"
         )
-    if catalog["runtime"] == "claude-code" and provenance != "user-confirmed":
+    if (
+        catalog["runtime"] in ("claude-code", "antigravity")
+        and provenance != "user-confirmed"
+    ):
+        runtime_label = (
+            "Claude" if catalog["runtime"] == "claude-code" else "Antigravity"
+        )
         raise ConfigError(
-            "Claude catalogs must be user-confirmed in the target runtime"
+            f"{runtime_label} catalogs must be user-confirmed in the target runtime"
         )
     models = catalog.get("models")
     if not isinstance(models, list) or not models:
         raise ConfigError("catalog.models must be a nonempty list")
-    result: dict[str, set[str]] = {}
+    result: dict[str, set[str] | None] = {}
     for entry in models:
         record = mapping(entry, "catalog model")
         selector = nonempty(record.get("selector"), "model.selector")
-        efforts = record.get("supported_reasoning_efforts")
-        if not isinstance(efforts, list):
+        reasoning_effort_unsupported = record.get("reasoning_effort_unsupported", False)
+        if (
+            "reasoning_effort_unsupported" in record
+            and type(reasoning_effort_unsupported) is not bool
+        ):
             raise ConfigError(
-                f"model {selector!r} needs explicit supported_reasoning_efforts"
+                f"model {selector!r} reasoning_effort_unsupported must be a boolean"
             )
-        supported = {nonempty(effort, "reasoning effort") for effort in efforts}
+        supported: set[str] | None
+        if reasoning_effort_unsupported is True:
+            if catalog["runtime"] != "antigravity":
+                raise ConfigError(
+                    f"model {selector!r}: only tier-only runtimes such as antigravity may set reasoning_effort_unsupported"
+                )
+            if (
+                "supported_reasoning_efforts" in record
+                and record["supported_reasoning_efforts"] != []
+            ):
+                raise ConfigError(
+                    f"model {selector!r} cannot combine reasoning_effort_unsupported with supported_reasoning_efforts"
+                )
+            supported = None
+        else:
+            efforts = record.get("supported_reasoning_efforts")
+            if not isinstance(efforts, list):
+                raise ConfigError(
+                    f"model {selector!r} needs explicit supported_reasoning_efforts"
+                )
+            supported = {nonempty(effort, "reasoning effort") for effort in efforts}
         if selector in result:
             raise ConfigError(f"duplicate catalog selector: {selector!r}")
         result[selector] = supported
@@ -301,7 +331,7 @@ def change_config(
     efforts: dict[str, str],
 ) -> dict[str, Any]:
     proposed = deepcopy(original)
-    aliases = effective_profiles(shipped, proposed)["baseline"]["models"]
+    aliases = effective_config(shipped, proposed)["models"]
     for alias, selector in sorted(models.items()):
         if alias not in aliases:
             raise ConfigError(f"unknown model alias: {alias!r}")
@@ -314,7 +344,7 @@ def change_config(
         for part in parts[:-1]:
             entry = mapping(entry.setdefault(part, {}), "effort edit path")
         entry[parts[-1]] = nonempty(effort, "reasoning effort")
-    effective_profiles(shipped, proposed)
+    effective_config(shipped, proposed)
     return proposed
 
 
@@ -323,35 +353,33 @@ def checked_assignments(
 ) -> list[dict[str, Any]]:
     available = catalog_models(catalog)
     assignments = []
-    for profile, config in effective_profiles(shipped, proposed).items():
-        for workflow, block in config["workflows"].items():
-            for role in block["roles"]:
-                for complexity in (None, *COMPLEXITIES):
-                    model, alias, effort = assignment_values(
-                        config, workflow, role, complexity
+    config = effective_config(shipped, proposed)
+    for workflow, block in config["workflows"].items():
+        for role in block["roles"]:
+            for complexity in (None, *COMPLEXITIES):
+                model, alias, effort = assignment_values(
+                    config, workflow, role, complexity
+                )
+                context = f"{workflow}/{role}/{complexity or 'unspecified'}"
+                if model not in available:
+                    raise ConfigError(
+                        f"{context}: selector {model!r} is absent from the catalog"
                     )
-                    context = (
-                        f"{profile}/{workflow}/{role}/{complexity or 'unspecified'}"
+                supported_efforts = available[model]
+                if supported_efforts is not None and effort not in supported_efforts:
+                    raise ConfigError(
+                        f"{context}: selector {model!r} does not support effort {effort!r}"
                     )
-                    if model not in available:
-                        raise ConfigError(
-                            f"{context}: selector {model!r} is absent from the catalog"
-                        )
-                    if effort not in available[model]:
-                        raise ConfigError(
-                            f"{context}: selector {model!r} does not support effort {effort!r}"
-                        )
-                    assignments.append(
-                        {
-                            "profile": profile,
-                            "workflow": workflow,
-                            "role": role,
-                            "complexity": complexity,
-                            "model": model,
-                            "alias": alias,
-                            "reasoning_effort": effort,
-                        }
-                    )
+                assignments.append(
+                    {
+                        "workflow": workflow,
+                        "role": role,
+                        "complexity": complexity,
+                        "model": model,
+                        "alias": alias,
+                        "reasoning_effort": effort,
+                    }
+                )
     return assignments
 
 
@@ -425,6 +453,13 @@ def preview(
     if scope == "user" and file_bytes(project_path) is not None:
         warnings.append(
             "This repository has a project override which shadows the user configuration."
+        )
+    if catalog["runtime"] == "antigravity" and any(
+        supported_efforts is None
+        for supported_efforts in catalog_models(catalog).values()
+    ):
+        warnings.append(
+            "Runtime antigravity does not accept reasoning_effort; dispatch omits reasoning_effort and applies only the model selector."
         )
     if sources != [snapshot(Path(source["path"])) for source in sources]:
         raise ConfigError("configuration inputs changed during preview; retry")
@@ -544,7 +579,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     discover = commands.add_parser("discover")
-    discover.add_argument("--runtime", required=True, choices=("codex", "claude-code"))
+    discover.add_argument("--runtime", required=True, choices=RUNTIMES)
     discover.add_argument("--output", required=True, type=Path)
     configure = commands.add_parser("preview")
     configure.add_argument("--catalog", required=True, type=Path)
@@ -565,6 +600,10 @@ def main() -> int:
             if args.runtime == "claude-code":
                 raise ConfigError(
                     "automatic Claude Code discovery is unavailable; provide a user-confirmed JSON catalog from the target runtime's model picker with explicit effort capabilities"
+                )
+            if args.runtime == "antigravity":
+                raise ConfigError(
+                    "automatic Antigravity discovery is unavailable; provide a user-confirmed JSON catalog of supported subagent tiers (such as inherit, pro, flash, flash_lite) with explicit supported_reasoning_efforts or reasoning_effort_unsupported: true"
                 )
             result = discover_codex()
             exclusive_json(absolute(args.output), result)
