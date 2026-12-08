@@ -46,6 +46,14 @@ When reviewing contract completeness or guarantee boundaries, map examined claus
 
 Test multi-effect clauses with a concrete case to see whether effects can hold or fail independently (for example durability before acknowledgement versus duplicate suppression on retry), while preserving coupled atomic guarantees. Initial review covers whole-contract scope; revision and correction checks cover changed meaning, affected guarantees, and unresolved findings. ADR rule admission stays in [decision guidance](decisions.md).
 
+## Persisted state and schema evolution
+
+When a design alters persisted records, queues, or storage schemas, specify the migration and rollback contract:
+
+- **Compatibility with existing stored records.** State how readers and writers handle data from prior releases. Examples include read-old defaults, dual-read and dual-write windows, and expand-contract phases.
+- **Mixed-version and crash-recovery safety.** Define how old and new releases behave when both run during a rollout or backfill. Make transitions idempotent or resumable if a crash leaves partial state.
+- **Rollback behavior.** State whether the prior release can read newly written records without error or corruption, or whether the migration is irreversible. Require an explicit deployment gate before any irreversible migration.
+
 ## HTTP and external contracts
 
 Keep wire behavior in the established API contract (such as OpenAPI): purpose, authority, request and response shapes, validation, status and error semantics, authorization boundary, and version/compatibility rules. Use [artifact conventions](../../../shared/artifacts.md) for API family IDs (compatible evolution keeps the family ID).

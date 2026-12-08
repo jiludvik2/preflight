@@ -44,7 +44,7 @@ class ModelTests(unittest.TestCase):
     def resolve(self, workflow="domain", role="author", complexity="complex"):
         return self.resolver.resolve(workflow, role, complexity, self.repo)
 
-    def test_shipped_task_assignments_for_both_profiles(self):
+    def test_shipped_task_assignments(self):
         standard_medium = ("gpt-6.1-sol", "medium", "standard")
         standard_high = ("gpt-6.1-sol", "high", "standard")
         judgment_medium = ("gpt-6-astra", "medium", "judgment")
@@ -140,67 +140,42 @@ class ModelTests(unittest.TestCase):
                 for role in workflow["roles"]
             },
         )
-        for profile in ("baseline", "optimised"):
-            self.write(self.user, f"version: 2\nprofile: {profile}\n")
-            for (task, role), expected_levels in assignments.items():
-                for level, expected in zip(
-                    complexity_levels, expected_levels, strict=True
-                ):
-                    with self.subTest(
-                        profile=profile, task=task, role=role, level=level
-                    ):
-                        if (profile, task, role, level) == (
-                            "optimised",
-                            "domain",
-                            "author",
-                            "complex",
-                        ):
-                            expected = standard_high
-                        actual = self.resolve(task, role, level)
-                        self.assertEqual(
-                            (*expected, profile),
-                            tuple(
-                                actual[field]
-                                for field in (
-                                    "model",
-                                    "reasoning_effort",
-                                    "alias",
-                                    "profile",
-                                )
-                            ),
-                        )
-
-    def test_optimised_has_only_one_ported_difference(self):
-        self.assertEqual(
-            ("judgment", "medium"),
-            (self.resolve()["alias"], self.resolve()["reasoning_effort"]),
-        )
-        self.write(self.repo_config, "version: 2\nprofile: optimised\n")
-        self.assertEqual(
-            ("standard", "high"),
-            (self.resolve()["alias"], self.resolve()["reasoning_effort"]),
-        )
-        self.assertEqual("judgment", self.resolve(complexity="high-risk")["alias"])
-        self.assertEqual("judgment", self.resolve(role="reviewer")["alias"])
+        seen = 0
+        for (task, role), expected_levels in assignments.items():
+            for level, expected in zip(complexity_levels, expected_levels, strict=True):
+                with self.subTest(task=task, role=role, level=level):
+                    actual = self.resolve(task, role, level)
+                    self.assertNotIn("profile", actual)
+                    self.assertEqual("default", actual["source"])
+                    self.assertEqual(
+                        expected,
+                        tuple(
+                            actual[field]
+                            for field in ("model", "reasoning_effort", "alias")
+                        ),
+                    )
+                    seen += 1
+        self.assertEqual(52, seen)
 
     def test_repo_overrides_user_without_merging_them(self):
         self.write(
             self.user,
-            "version: 2\nprofile: optimised\nmodels:\n  standard: user-model\n",
+            "version: 2\nmodels:\n  standard: user-model\n",
         )
-        self.assertEqual("user-model", self.resolve()["model"])
+        self.assertEqual("user-model", self.resolve("requirements")["model"])
         self.write(self.repo_config, "version: 2\nmodels:\n  judgment: project-model\n")
         result = self.resolve()
         self.assertEqual(
-            ("project-model", "baseline", str(self.repo_config)),
-            (result["model"], result["profile"], result["config_path"]),
+            ("project-model", str(self.repo_config)),
+            (result["model"], result["config_path"]),
         )
+        self.assertNotIn("profile", result)
+        self.assertEqual("gpt-6.1-sol", self.resolve("requirements")["model"])
 
-    def test_alias_swap_and_fieldwise_profile_overrides(self):
+    def test_alias_swap_and_fieldwise_overrides(self):
         self.write(
             self.repo_config,
             """version: 2
-profile: optimised
 models:
   standard: custom-standard
   judgment: custom-judgment
@@ -209,21 +184,14 @@ workflows:
     roles:
       author:
         complexity:
-          complex: {model: judgment}
-profiles:
-  optimised:
-    workflows:
-      domain:
-        roles:
-          author:
-            complexity:
-              complex: {reasoning_effort: max}
+          complex: {reasoning_effort: max}
 """,
         )
         result = self.resolve()
         self.assertEqual(
             ("custom-judgment", "max"), (result["model"], result["reasoning_effort"])
         )
+        self.assertNotIn("profile", result)
         self.assertEqual("custom-standard", self.resolve("api")["model"])
         self.assertEqual("custom-standard", self.resolve("requirements")["model"])
 
@@ -231,15 +199,18 @@ profiles:
         for content in (
             "version: 1\n",
             "version: 2\nmodles: {}\n",
+            "version: 2\nprofile: baseline\n",
+            "version: 2\nprofile: optimised\n",
             "version: 2\nprofile: cheaper\n",
+            "version: 2\nprofiles: {optimised: {defaults: {model: missing}}}\n",
+            "version: 2\nprofiles: {optimised: {models: {standard: other}}}\n",
+            "version: 2\ndefaults: {model: missing}\n",
             "version: 2\nmodels: {standard: ''}\n",
             "version: 2\nmodels: {standard: judgment}\n",
             "version: 2\nmodels:\n  standard: first\n  standard: second\n",
             "version: 2\nworkflows: {design: {roles: {auther: {}}}}\n",
             "version: 2\nworkflows: {unknown: {roles: {author: {}}}}\n",
             "version: 2\nworkflows: {domain: {roles: {author: {complexity: {tiny: {}}}}}}\n",
-            "version: 2\nprofiles: {optimised: {defaults: {model: missing}}}\n",
-            "version: 2\nprofiles: {optimised: {models: {standard: other}}}\n",
             "version: 2\ndefaults: {reasoning_effort: [high]}\n",
         ):
             with self.subTest(content=content):
@@ -323,7 +294,7 @@ profiles:
         secret = "TOP_SECRET_TOKEN_98765"
         for label, payload in (
             ("scanner_error", f"version: 2\n  bad: indent: {secret}\n"),
-            ("undefined_alias", f"version: 2\nprofile: *{secret}\n"),
+            ("undefined_alias", f"version: 2\nmodels: {{standard: *{secret}}}\n"),
         ):
             with self.subTest(label=label):
                 self.write(self.repo_config, payload)
@@ -344,7 +315,7 @@ profiles:
     def test_installed_resolver_works_independently_and_preserves_external_config(self):
         self.write(
             self.user,
-            "version: 2\nprofile: optimised\nmodels:\n  standard: operator-model\n",
+            "version: 2\nmodels:\n  standard: operator-model\n",
         )
         original = self.user.read_bytes()
         target = self.root / "installed/skills"
@@ -372,7 +343,7 @@ profiles:
                         "--user-config",
                         str(self.user),
                         "--workflow",
-                        "domain",
+                        "requirements",
                         "--role",
                         "author",
                         "--complexity",
@@ -382,7 +353,9 @@ profiles:
                     capture_output=True,
                     text=True,
                 )
-                self.assertEqual("operator-model", json.loads(result.stdout)["model"])
+                resolved = json.loads(result.stdout)
+                self.assertEqual("operator-model", resolved["model"])
+                self.assertNotIn("profile", resolved)
                 self.assertFalse(list((target / skill).rglob("__pycache__")))
             subprocess.run(
                 [

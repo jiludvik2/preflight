@@ -69,6 +69,11 @@ also draft. The drafter owns edits. A separate reviewer first frames the concern
 then challenges the candidate and checks material corrections. Review one coherent concern,
 not each file separately. Reuse adequate independent review already supplied by your workflow.
 
+When shaping requirements, domain meanings, or design options interactively in chat, the agent may
+present key distinctions and a concise `unreviewed working draft` first to gather your direction.
+It still runs the full three-step independent challenge before writing durable governing files or
+delivering a proposal as ready for acceptance.
+
 Your host needs native independent-agent support and an available configured reviewer model.
 The same model can draft and review in separate contexts. Without a suitable reviewer, the agent
 returns useful work explicitly as unreviewed. Editorial edits, exploration and explanations are
@@ -173,7 +178,10 @@ Passing selected checks does not establish every requirement or error path.
 
 Use the shared [principles](shared/principles.md), [artifact conventions](shared/artifacts.md), and
 [writing guidance](shared/writing.md) to understand the expected distinctions. Follow repository
-conventions where they already govern the work.
+conventions where they already govern the work. You can also run
+[shared/check_artifact.py](shared/check_artifact.py) as an optional mechanical check for default
+Preflight front matter, ADR headings, and requirement IDs. Mechanical validity never establishes
+semantic correctness.
 
 ## Check consistency across representations
 

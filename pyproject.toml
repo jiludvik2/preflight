@@ -23,6 +23,7 @@ python_version = "3.10"
 strict = true
 files = [
     "$MYPY_CONFIG_FILE_DIR/deploy.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/check_artifact.py",
     "$MYPY_CONFIG_FILE_DIR/shared/resolve_model.py",
     "$MYPY_CONFIG_FILE_DIR/shared/configure_models.py",
     "$MYPY_CONFIG_FILE_DIR/skill_install.py",

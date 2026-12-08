@@ -9,6 +9,14 @@ Connect Preflight preparation to your chosen implementation workflow without add
 - Use [Preflight model assignments](model-selection.md) for delegated preparation tasks; other workflows retain their own execution and panel settings.
 - Plan delegation within actual host capacity: prioritize required fresh-context reviewers over optional fan-out, avoid disposable probe agents, and if spawning fails, preserve completed work, keep dependent review gates closed, and continue independent work without retrying blindly.
 
+| Capability or skill | Route here for |
+| --- | --- |
+| `define-change` | Unsettled intended behavior, product acceptance examples, domain concepts and context maps, or as-built requirement recovery. |
+| `design-solution` | Durable component boundaries, ADRs, persisted or wire contracts, and as-built architecture recovery once baseline feasibility exists. |
+| Fast pre-code sketching (outside Preflight) | Module, type, and function-signature sketches inside already-settled contracts. |
+| Design bakeoffs and adversarial stress tests (outside Preflight) | Multi-candidate comparisons and adversarial stress tests of contested designs or code diffs. |
+| Lifecycle state models versus formal verification (outside Preflight) | Single or paired lifecycle state models with reader-facing Mermaid `stateDiagram-v2` charts stay in `define-change` or `design-solution`. Multi-thread concurrency protocols, sequential invariant proofs, or bounded code verification beyond Mermaid state models route to separate formal verification tools outside Preflight. |
+
 ## Information the lead needs
 
 Keep handoff context in the existing task record or operation result using source links rather than copied documents:

@@ -82,6 +82,8 @@ Field formats and rules:
 - `supersedes` and `superseded_by` name an ID, repo-relative path, or nonempty list. Use `supersession_reason` when no replacement exists. A replacement ADR requires `supersedes`; omit it for unrelated new decisions.
 - Omit inapplicable fields instead of writing nulls or placeholders. Check header fields against both tables and real acceptance evidence before finishing Draft or Revise.
 
+Run [check_artifact.py](check_artifact.py) to validate default Preflight frontmatter, ADR headings, and requirement IDs mechanically. Pass `--allow-extra-keys` when a document keeps default Preflight frontmatter alongside extra repository fields. Mechanical checks do not establish semantic validity.
+
 ### Examples
 
 Replace angle-bracket placeholders with resolvable evidence before use:

@@ -33,7 +33,8 @@ Use each request independently, with the relevant artifact and sufficient source
 
 | Request | Expected decision |
 | --- | --- |
-| Draft the cancellation requirements in chat only. | Independent challenge applies to the complete proposal. |
+| Draft the cancellation requirements in chat only. | Independent challenge applies to a complete chat proposal delivered as ready for acceptance. |
+| Sketch cancellation boundary options in chat for early feedback before writing durable requirements. | Interactive working draft fast path applies first if the sketch presents key distinctions and is clearly labeled `unreviewed working draft`. Run the full three-step independent challenge before finalizing for acceptance or writing durable files. |
 | Revise one line to allow refunds exactly at the start. | Substantive Revise applies despite its size. Keep the requested behavior proposed if it changes an accepted rule. |
 | Correct the spelling of cancellation without changing meaning. | Editorial exemption applies. No independent reviewer is required. |
 | Explain the difference between a requirement and a design. | Explanation is exempt. Do not create a new specification. |

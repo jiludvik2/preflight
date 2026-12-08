@@ -7,7 +7,12 @@ description: Recover, establish or assess architecture and technical contracts, 
 
 Explain how intended behavior will be delivered with clear boundaries, contracts, and proof using the fewest useful artifacts. *(When installed as a symlink under `~/.agents/skills/`, resolve `../../shared/` links relative to this skill's realpath, not the symlink directory.)*
 
-Read [working principles](../../shared/principles.md) on every invocation (including its bundled [writing guidance](../../shared/writing.md)). Read [artifact conventions](../../shared/artifacts.md) (including [default front matter](../../shared/artifacts.md#default-front-matter) and retained design amendments) before creating or revising durable governing docs, and read [model assignments](../../shared/model-selection.md) when selecting a Preflight model. For a new governing Draft or substantive Revise (excluding meaning-preserving edits and small scoped clarifications), read and start [independent challenge](../../shared/independent-review.md) before authoring so the reviewer frames from sources first; Review and Validate never recursively delegate.
+Load [working principles](../../shared/principles.md) on every invocation (including its bundled [writing guidance](../../shared/writing.md)). Start independent challenge early for durable files and complete chat proposals ready for acceptance, so the reviewer frames the concern from sources first. Meaning-preserving edits and small scoped clarifications are exempt. Interactive `unreviewed working draft` chat sketches defer independent challenge until you finalize for acceptance or write durable files, and standalone Review and Validate never recursively delegate.
+
+Load references by operation:
+
+- **Read-only `Review` or `Validate`:** Load only [working principles](../../shared/principles.md) and the owning reference for the reviewed artifact or property.
+- **`Draft` or substantive `Revise`:** Also load [artifact conventions](../../shared/artifacts.md), [model assignments](../../shared/model-selection.md), and [independent challenge](../../shared/independent-review.md).
 
 ## Approach
 
@@ -33,13 +38,13 @@ Separate architectural choices from technical realization and read only needed r
 
 ### Develop in focused rounds
 
-Develop responsibilities, contracts, and selected models together starting with a coherent end-to-end account before elaborating every schema; test whether local contracts could pass while the required outcome still fails. Refine only for concrete defects, new evidence, or user input (interactive: invite early feedback on consequential boundaries; autonomous: continue authorized design, blocking only work dependent on undelegated choices). Apply edits at their owning decision or contract, consolidate revised sections cleanly instead of stacking clarifications, and run [change consistency](references/technical-contracts.md#changes-and-completion) whenever names, owners, hosting, or interfaces change.
+Develop responsibilities, contracts, and selected models together. Start with a coherent end-to-end account before elaborating every schema, and test whether local contracts could pass while the required outcome still fails. Refine only for concrete defects, new evidence, or user input. During interactive chat shaping, you may present key boundary distinctions and a concise `unreviewed working draft` first for early feedback without waiting on the three-step independent challenge. In autonomous runs, continue authorized design and block only work that depends on undelegated choices. Run the full three-step [independent challenge](../../shared/independent-review.md) before authoring durable `Draft` or substantive `Revise` files, or reporting a complete chat proposal as ready for acceptance. Apply edits at their owning decision or contract, consolidate revised sections cleanly instead of stacking clarifications, and run [change consistency](references/technical-contracts.md#changes-and-completion) whenever names, owners, hosting, or interfaces change.
 
 ## Finish the requested operation
 
 ### Draft or revise
 
-Complete [independent challenge](../../shared/independent-review.md) including its five mandatory challenge probes (report honestly if unavailable). Run [model coverage checks](references/models.md#authority-and-proof) and [consistency comparison](../../shared/principles.md#compare-related-representations) across views, sibling ADRs, and governing sources. Check both comprehension perspectives: can a human explain the problem, responsibilities, normal flow, and exceptions, and can an implementing agent determine inputs, conditions, outputs, and open choices without guessing or consulting this chat? Link cross-cutting guarantees rather than duplicating them.
+Complete [independent challenge](../../shared/independent-review.md) including its five mandatory challenge probes (report honestly if unavailable). Run [model coverage checks](references/models.md#authority-and-proof) and [consistency comparison](../../shared/principles.md#compare-related-representations) across views, sibling ADRs, and governing sources. Check both comprehension perspectives: can a human explain the problem, responsibilities, normal flow, and exceptions, and can an implementing agent determine inputs, conditions, outputs, and open choices without guessing or consulting this chat? Link cross-cutting guarantees rather than duplicating them. When [default front matter](../../shared/artifacts.md#default-front-matter) applies, including default ADR metadata and headings, run [check_artifact.py](../../shared/check_artifact.py) on changed files.
 
 ### Review or validate
 

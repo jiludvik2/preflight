@@ -22,7 +22,6 @@ else:
 
 
 COMPLEXITIES = ("routine", "complex", "high-risk")
-PROFILE_NAMES = ("baseline", "optimised")
 MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -35,7 +34,6 @@ class Assignment(TypedDict):
     complexity: str | None
     config_path: str
     source: str
-    profile: str
 
 
 class ConfigError(Exception):
@@ -163,7 +161,7 @@ def nonempty(value: Any, context: str) -> str:
     return value
 
 
-def profile(value: Any, context: str, *, complexity: bool = False) -> dict[str, Any]:
+def role_entry(value: Any, context: str, *, complexity: bool = False) -> dict[str, Any]:
     entry = mapping(value, context)
     keys(
         entry,
@@ -178,8 +176,8 @@ def profile(value: Any, context: str, *, complexity: bool = False) -> dict[str, 
     if not complexity and "complexity" in entry:
         levels = mapping(entry["complexity"], f"{context}.complexity")
         keys(levels, set(COMPLEXITIES), f"{context}.complexity")
-        for level, level_profile in levels.items():
-            profile(level_profile, f"{context}.complexity.{level}", complexity=True)
+        for level, level_entry in levels.items():
+            role_entry(level_entry, f"{context}.complexity.{level}", complexity=True)
     return entry
 
 
@@ -188,7 +186,7 @@ def validate_v2(
 ) -> None:
     keys(
         value,
-        {"version", "models", "defaults", "workflows", "profile", "profiles"},
+        {"version", "models", "defaults", "workflows"},
         context,
     )
     if type(value.get("version")) is not int or value["version"] != 2:
@@ -225,42 +223,9 @@ def validate_v2(
                 f"{context}.workflows.{workflow}.roles",
             )
         for role, role_value in roles.items():
-            profile(role_value, f"{context}.workflows.{workflow}.roles.{role}")
+            role_entry(role_value, f"{context}.workflows.{workflow}.roles.{role}")
     if base is None and not workflows:
         raise ConfigError(f"{context}.workflows must contain at least one workflow")
-    if "profile" in value:
-        selected = value["profile"]
-        if selected not in PROFILE_NAMES:
-            raise ConfigError(
-                f"{context}.profile must be one of: {', '.join(PROFILE_NAMES)}"
-            )
-    profiles = mapping(value.get("profiles", {}), f"{context}.profiles")
-    keys(profiles, set(PROFILE_NAMES), f"{context}.profiles")
-    profile_base = base if base is not None else value
-    for name, overlay in profiles.items():
-        validate_profile_overlay(overlay, f"{context}.profiles.{name}", profile_base)
-
-
-def validate_profile_overlay(value: Any, context: str, base: dict[str, Any]) -> None:
-    overlay = mapping(value, context)
-    keys(overlay, {"defaults", "workflows"}, context)
-    defaults = mapping(overlay.get("defaults", {}), f"{context}.defaults")
-    keys(defaults, {"model", "reasoning_effort"}, f"{context}.defaults")
-    for field, entry in defaults.items():
-        nonempty(entry, f"{context}.defaults.{field}")
-    workflows = mapping(overlay.get("workflows", {}), f"{context}.workflows")
-    keys(workflows, set(base["workflows"]), f"{context}.workflows")
-    for workflow, workflow_value in workflows.items():
-        block = mapping(workflow_value, f"{context}.workflows.{workflow}")
-        keys(block, {"roles"}, f"{context}.workflows.{workflow}")
-        roles = mapping(block.get("roles", {}), f"{context}.workflows.{workflow}.roles")
-        keys(
-            roles,
-            set(base["workflows"][workflow]["roles"]),
-            f"{context}.workflows.{workflow}.roles",
-        )
-        for role, role_value in roles.items():
-            profile(role_value, f"{context}.workflows.{workflow}.roles.{role}")
 
 
 def merged_v2(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -272,20 +237,20 @@ def merged_v2(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     for workflow, block in base["workflows"].items():
         changed_roles = override.get("workflows", {}).get(workflow, {}).get("roles", {})
         roles = {}
-        for role, base_profile in block["roles"].items():
+        for role, base_role in block["roles"].items():
             change = changed_roles.get(role, {})
             roles[role] = {
-                **base_profile,
+                **base_role,
                 **{
                     field: entry
                     for field, entry in change.items()
                     if field != "complexity"
                 },
                 "complexity": {
-                    **base_profile.get("complexity", {}),
+                    **base_role.get("complexity", {}),
                     **{
                         level: {
-                            **base_profile.get("complexity", {}).get(level, {}),
+                            **base_role.get("complexity", {}).get(level, {}),
                             **entry,
                         }
                         for level, entry in change.get("complexity", {}).items()
@@ -312,42 +277,25 @@ def merged_v2(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def profile_overlay(config: dict[str, Any], name: str) -> dict[str, Any]:
-    overlay: dict[str, Any] = config.get("profiles", {}).get(name, {})
-    return overlay
-
-
-def selected_profile(config: dict[str, Any]) -> str:
-    selected: str = config.get("profile", "baseline")
-    return selected
-
-
-def effective_profiles(
+def effective_config(
     shipped: dict[str, Any],
     override: dict[str, Any] | None = None,
     *,
     shipped_context: str = "defaults",
     override_context: str = "override",
-) -> dict[str, dict[str, Any]]:
-    """Validate and merge both profiles using the resolver's override precedence."""
+) -> dict[str, Any]:
+    """Validate and merge shipped defaults with an optional override."""
     validate_v2(shipped, shipped_context)
-    shipped_root = merged_v2(shipped, {})
-    if override is not None:
-        validate_v2(override, override_context, shipped)
-    profiles = {}
-    for name in PROFILE_NAMES:
-        config = merged_v2(shipped_root, profile_overlay(shipped, name))
-        if override is not None:
-            config = merged_v2(config, override)
-            config = merged_v2(config, profile_overlay(override, name))
-        profiles[name] = config
-    return profiles
+    if override is None:
+        return merged_v2(shipped, {})
+    validate_v2(override, override_context, shipped)
+    return merged_v2(shipped, override)
 
 
 def assignment_values(
     config: dict[str, Any], workflow: str, role: str, complexity: str | None
 ) -> tuple[str, str, str]:
-    """Resolve one assignment from an already validated effective profile."""
+    """Resolve one assignment from an already validated effective configuration."""
     if workflow not in config["workflows"]:
         raise ConfigError(f"unknown workflow {workflow!r}")
     roles = config["workflows"][workflow]["roles"]
@@ -419,20 +367,13 @@ def resolve(
         selected = None
     source = "default" if selected is None else "override"
     override = read_yaml(selected) if selected is not None else None
-    profiles = effective_profiles(
+    effective = effective_config(
         shipped,
         override,
         shipped_context=str(shipped_path),
         override_context=str(selected) if selected is not None else "override",
     )
-    active_profile = (
-        selected_profile(override)
-        if override is not None and "profile" in override
-        else selected_profile(shipped)
-    )
-    model, alias, effort = assignment_values(
-        profiles[active_profile], workflow, role, complexity
-    )
+    model, alias, effort = assignment_values(effective, workflow, role, complexity)
     return {
         "model": model,
         "alias": alias,
@@ -442,7 +383,6 @@ def resolve(
         "complexity": complexity,
         "config_path": str(selected or shipped_path),
         "source": source,
-        "profile": active_profile,
     }
 
 

@@ -6,7 +6,6 @@ models:
 defaults:
   model: standard
   reasoning_effort: medium
-profile: baseline
 workflows:
   requirements:
     roles:
@@ -83,12 +82,3 @@ workflows:
         complexity:
           routine: {reasoning_effort: medium}
           high-risk: {model: judgment}
-profiles:
-  baseline: {}
-  optimised:
-    workflows:
-      domain:
-        roles:
-          author:
-            complexity:
-              complex: {model: standard, reasoning_effort: high}
