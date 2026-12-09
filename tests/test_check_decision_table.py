@@ -1,4 +1,7 @@
+from collections.abc import Callable
+import functools
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,12 +21,33 @@ _Z3_AVAILABLE = shutil.which("z3") is not None
 _Z3_SKIP_REASON = "z3 executable not found on PATH"
 
 
+def _ensure_z3_available() -> None:
+    if shutil.which("z3") is None:
+        raise AssertionError(
+            "z3 executable is required on PATH when CI or PREFLIGHT_REQUIRE_Z3 is set"
+        )
+
+
+def _require_z3(
+    test_func: Callable[["CheckDecisionTableCliTests"], None],
+) -> Callable[["CheckDecisionTableCliTests"], None]:
+    if not (os.environ.get("CI") or os.environ.get("PREFLIGHT_REQUIRE_Z3")):
+        return unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)(test_func)
+
+    @functools.wraps(test_func)
+    def wrapper(self: "CheckDecisionTableCliTests") -> None:
+        _ensure_z3_available()
+        test_func(self)
+
+    return wrapper
+
+
 class CheckDecisionTableCliTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def write(self, rel_path: str, content: str) -> Path:
@@ -47,8 +71,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             env=env,
         )
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_clean_unique_first_and_all_tables_pass(self):
+    @_require_z3
+    def test_clean_unique_first_and_all_tables_pass(self) -> None:
         unique_doc = self.write(
             "unique.md",
             """
@@ -109,8 +133,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertIs(payload_all["ok"], True)
         self.assertEqual([], payload_all["findings"])
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_unique_overlap_and_gap_emit_concrete_witnesses(self):
+    @_require_z3
+    def test_unique_overlap_and_gap_emit_concrete_witnesses(self) -> None:
         overlap_doc = self.write(
             "overlap.md",
             """
@@ -168,8 +192,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             {"flag": "true", "code": "a"}, same_payload["findings"][0]["witness"]
         )
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_kleene_tri_domain_catches_missing_unknown_and_respects_neq(self):
+    @_require_z3
+    def test_kleene_tri_domain_catches_missing_unknown_and_respects_neq(self) -> None:
         missing_unknown = self.write(
             "tri_gap.md",
             """
@@ -218,8 +242,10 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         res_neq = self.run_cli("--json", "--inputs", "verified:tri", tri_neq_clean)
         self.assertEqual(0, res_neq.returncode, res_neq.stdout + res_neq.stderr)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_first_hit_policy_catches_shadowed_row_while_allowing_fallback(self):
+    @_require_z3
+    def test_first_hit_policy_catches_shadowed_row_while_allowing_fallback(
+        self,
+    ) -> None:
         shadowed = self.write(
             "first_shadowed.md",
             """
@@ -253,8 +279,10 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         res_ok = self.run_cli("--json", ordered)
         self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_all_hit_policy_catches_conflicting_overlap_and_checks_multi_output(self):
+    @_require_z3
+    def test_all_hit_policy_catches_conflicting_overlap_and_checks_multi_output(
+        self,
+    ) -> None:
         doc = self.write(
             "all_conflict.md",
             """
@@ -279,8 +307,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertGreaterEqual(seats, 10)
         self.assertLess(seats, 20)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_contradictory_row_premise_emits_row_unsat(self):
+    @_require_z3
+    def test_contradictory_row_premise_emits_row_unsat(self) -> None:
         doc = self.write(
             "unsat_row.md",
             """
@@ -298,8 +326,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(["row_unsat"], [f["code"] for f in payload["findings"]])
         self.assertEqual(6, payload["findings"][0]["line"])
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_large_thresholds_and_negative_integer_witnesses(self):
+    @_require_z3
+    def test_large_thresholds_and_negative_integer_witnesses(self) -> None:
         large_clean = self.write(
             "large_clean.md",
             """
@@ -351,7 +379,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             0, res_neg_ok.returncode, res_neg_ok.stdout + res_neg_ok.stderr
         )
 
-    def test_emit_smt2_works_without_z3(self):
+    def test_emit_smt2_works_without_z3(self) -> None:
         doc = self.write(
             "smt_sample.md",
             """
@@ -374,8 +402,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         res2 = self.run_cli("--emit-smt2", doc, env={"PATH": "/nonexistent"})
         self.assertEqual(res.stdout, res2.stdout)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_emitted_smt2_executes_cleanly_in_z3(self):
+    @_require_z3
+    def test_emitted_smt2_executes_cleanly_in_z3(self) -> None:
         doc = self.write(
             "smt_exec.md",
             """
@@ -403,7 +431,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(0, z3_res.returncode, z3_res.stdout + z3_res.stderr)
         self.assertNotIn("(error", z3_res.stdout)
 
-    def test_missing_z3_on_path_returns_exit_2_and_unavailable_json(self):
+    def test_missing_z3_on_path_returns_exit_2_and_unavailable_json(self) -> None:
         doc = self.write(
             "simple.md",
             """
@@ -425,7 +453,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(2, res_text.returncode)
         self.assertIn("z3", res_text.stderr.lower())
 
-    def test_malformed_inputs_and_symlinks_fail_closed_exit_2(self):
+    def test_malformed_inputs_and_symlinks_fail_closed_exit_2(self) -> None:
         bad_cases = [
             (
                 "malformed_cell.md",
@@ -479,7 +507,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(2, res_sym.returncode)
         self.assertIn("symlinks are not supported", res_sym.stderr)
 
-    def test_multiple_tables_fences_and_index_without_z3(self):
+    def test_multiple_tables_fences_and_index_without_z3(self) -> None:
         doc_text = """# Specification
 
 ```markdown
@@ -538,8 +566,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(2, res_oob.returncode)
         self.assertIn("out of range", res_oob.stderr)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_multiple_tables_table_index_fences_and_stdin(self):
+    @_require_z3
+    def test_multiple_tables_table_index_fences_and_stdin(self) -> None:
         doc_text = """# Specification
 
 ```markdown
@@ -594,7 +622,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(2, res_oob.returncode)
         self.assertIn("out of range", res_oob.stderr)
 
-    def test_z3_unknown_verdict_fails_closed_as_unknown_finding(self):
+    def test_z3_unknown_verdict_fails_closed_as_unknown_finding(self) -> None:
         doc_text = """
 | flag | out |
 | --- | --- |
@@ -603,7 +631,15 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 """
         table = check_decision_table.parse_tables(doc_text)[0]
 
-        def fake_unknown(cmd, *, input, text, capture_output, check, timeout=None):
+        def fake_unknown(
+            cmd: list[str],
+            *,
+            input: str,
+            text: bool,
+            capture_output: bool,
+            check: bool,
+            timeout: float | None = None,
+        ) -> subprocess.CompletedProcess[str]:
             count = input.count("(check-sat)")
             return subprocess.CompletedProcess(
                 args=cmd, returncode=0, stdout="unknown\n" * count, stderr=""
@@ -616,7 +652,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertTrue(findings)
         self.assertTrue(all(f.code == "unknown" for f in findings))
 
-    def test_z3_error_output_fails_closed_as_solver_error(self):
+    def test_z3_error_output_fails_closed_as_solver_error(self) -> None:
         doc_text = """
 | flag | out |
 | --- | --- |
@@ -644,10 +680,20 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             with self.assertRaisesRegex(check_decision_table.SolverError, "timed out"):
                 check_decision_table.verify_table(table)
 
-    def test_standalone_copy_executes_without_repo_imports(self):
-        standalone = self.root / "references" / "_shared" / "check_decision_table.py"
-        standalone.parent.mkdir(parents=True)
-        standalone.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    def test_standalone_copy_executes_without_repo_imports(self) -> None:
+        standalone_dir = self.root / "references" / "_shared"
+        standalone_dir.mkdir(parents=True)
+        for mod_name in (
+            "check_decision_table.py",
+            "_dt_model.py",
+            "_dt_parse.py",
+            "_dt_smt.py",
+        ):
+            (standalone_dir / mod_name).write_text(
+                (SCRIPT.parent / mod_name).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        standalone = standalone_dir / "check_decision_table.py"
         doc = self.write(
             "standalone.md",
             "| a | b | out |\n| - | - | --- |\n| 1, 2 | true | hit |\n| 1, 2 | false | hit |\n| != 1 and != 2 | * | miss |\n",
@@ -658,12 +704,16 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertIn("(check-sat)", res.stdout)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_standalone_copy_executes_with_live_z3(self):
-        standalone = (
-            self.root / "references" / "_shared" / "check_decision_table_live.py"
-        )
-        standalone.parent.mkdir(parents=True, exist_ok=True)
+    @_require_z3
+    def test_standalone_copy_executes_with_live_z3(self) -> None:
+        standalone_dir = self.root / "references" / "_shared"
+        standalone_dir.mkdir(parents=True, exist_ok=True)
+        for mod_name in ("_dt_model.py", "_dt_parse.py", "_dt_smt.py"):
+            (standalone_dir / mod_name).write_text(
+                (SCRIPT.parent / mod_name).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        standalone = standalone_dir / "check_decision_table_live.py"
         standalone.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
         doc = self.write(
             "standalone_live.md",
@@ -673,7 +723,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertIs(json.loads(res.stdout)["ok"], True)
 
-    def test_zero_padded_enum_preserves_tokens_and_int_domain_normalizes(self):
+    def test_zero_padded_enum_preserves_tokens_and_int_domain_normalizes(self) -> None:
         doc = self.write(
             "zero_padded_enum.md",
             """
@@ -706,8 +756,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(2, res_bad.returncode)
         self.assertIn("not in enum", res_bad.stderr)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_zero_padded_enum_live_z3_reports_raw_token_witness(self):
+    @_require_z3
+    def test_zero_padded_enum_live_z3_reports_raw_token_witness(self) -> None:
         gap_doc = self.write(
             "zero_padded_gap.md",
             """
@@ -725,7 +775,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(["gap"], [f["code"] for f in findings])
         self.assertEqual({"code": "02", "qty": "2"}, findings[0]["witness"])
 
-    def test_mocked_z3_verify_table_decodes_witnesses_without_z3_binary(self):
+    def test_mocked_z3_verify_table_decodes_witnesses_without_z3_binary(self) -> None:
         table_text = """
 <!-- decision-table: hit_policy=unique; inputs=flag:bool, state:tri, temp:int(-10..10), code:enum(01, 02); outputs=decision -->
 
@@ -735,8 +785,18 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 | true | * | < 0 | 01 | block |
 """
 
-        def run_batch_fake(resolver):
-            def _runner(cmd, *, input, text, capture_output, check, timeout=None):
+        def run_batch_fake(
+            resolver: Callable[[str, bool], str],
+        ) -> Callable[..., subprocess.CompletedProcess[str]]:
+            def _runner(
+                cmd: list[str],
+                *,
+                input: str,
+                text: bool,
+                capture_output: bool,
+                check: bool,
+                timeout: float | None = None,
+            ) -> subprocess.CompletedProcess[str]:
                 self.assertEqual("z3", cmd[0])
                 out: list[str] = []
                 for block in input.split("(push 1)\n")[1:]:
@@ -835,7 +895,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 
     def test_batched_z3_uses_single_subprocess_for_clean_table_and_fails_on_truncation(
         self,
-    ):
+    ) -> None:
         clean_rows = "\n".join(f"| {i * 2}..{i * 2 + 1} | t{i} |" for i in range(12))
         clean_doc = (
             "<!-- decision-table: hit_policy=unique; inputs=x:int(0..23); outputs=out -->\n\n"
@@ -843,7 +903,15 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         )
         clean_table = check_decision_table.parse_tables(clean_doc)[0]
 
-        def fake_clean(cmd, *, input, text, capture_output, check, timeout=None):
+        def fake_clean(
+            cmd: list[str],
+            *,
+            input: str,
+            text: bool,
+            capture_output: bool,
+            check: bool,
+            timeout: float | None = None,
+        ) -> subprocess.CompletedProcess[str]:
             answers = [
                 "sat" if "(assert _row_" in block else "unsat"
                 for block in input.split("(push 1)\n")[1:]
@@ -858,7 +926,15 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             self.assertEqual([], check_decision_table.verify_table(clean_table))
         self.assertEqual(1, mock_clean.call_count)
 
-        def fake_truncated(cmd, *, input, text, capture_output, check, timeout=None):
+        def fake_truncated(
+            cmd: list[str],
+            *,
+            input: str,
+            text: bool,
+            capture_output: bool,
+            check: bool,
+            timeout: float | None = None,
+        ) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
 
         with patch.object(
@@ -867,8 +943,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             with self.assertRaises(check_decision_table.SolverError):
                 check_decision_table.verify_table(clean_table)
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_batched_live_z3_invocation_bounds(self):
+    @_require_z3
+    def test_batched_live_z3_invocation_bounds(self) -> None:
         clean_rows = "\n".join(
             f"| {i * 10}..{i * 10 + 9} | true | b{i}t |\n| {i * 10}..{i * 10 + 9} | false | b{i}f |"
             for i in range(6)
@@ -904,8 +980,8 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertLessEqual(spy_conflict.call_count, 3)
         self.assertEqual({"overlap", "gap"}, {f.code for f in conflict_findings})
 
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_cli_overrides_non_last_outputs_case_enum_and_text_output(self):
+    @_require_z3
+    def test_cli_overrides_non_last_outputs_case_enum_and_text_output(self) -> None:
         doc = self.write(
             "override.md",
             """
@@ -950,7 +1026,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(0, res_first_pass.returncode, res_first_pass.stdout)
         self.assertIn("PASS", res_first_pass.stdout)
 
-    def test_invalid_metadata_and_utf8_and_size_limits_fail_closed(self):
+    def test_invalid_metadata_and_utf8_and_size_limits_fail_closed(self) -> None:
         bad_meta = self.write(
             "bad_meta.md",
             """
@@ -991,6 +1067,23 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         res_huge = self.run_cli(oversized)
         self.assertEqual(2, res_huge.returncode)
         self.assertIn("exceeds", res_huge.stderr)
+
+    def test_z3_requirement_fails_closed_when_missing(self) -> None:
+        called = False
+
+        with (
+            patch.dict(os.environ, {"PREFLIGHT_REQUIRE_Z3": "1"}, clear=False),
+            patch("shutil.which", return_value=None),
+        ):
+
+            @_require_z3
+            def sample(_case: CheckDecisionTableCliTests) -> None:
+                nonlocal called
+                called = True
+
+            with self.assertRaisesRegex(AssertionError, "z3 executable is required"):
+                sample(self)
+        self.assertFalse(called)
 
 
 if __name__ == "__main__":

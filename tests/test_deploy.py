@@ -1,5 +1,6 @@
-import importlib.util
+from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
+import importlib.util
 import io
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from typing import Any, TextIO
 import unittest
 from unittest.mock import patch
 
@@ -14,17 +16,17 @@ from unittest.mock import patch
 DEPLOY = Path(__file__).parents[1] / "deploy.py"
 
 
-def load_module():
+def load_module() -> Any:
     spec = importlib.util.spec_from_file_location("preflight_deploy", DEPLOY)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec and spec.loader
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
 class DeployTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
         self.source = self.base / "source"
@@ -45,14 +47,14 @@ class DeployTests(unittest.TestCase):
         home_patch = patch.object(Path, "home", return_value=self.home)
         home_patch.start()
         self.addCleanup(home_patch.stop)
-        environment_patch = patch.object(os, "environ", {})
+        environment_patch: Any = patch.object(os, "environ", {})
         environment_patch.start()
         self.addCleanup(environment_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         copied = self.source / "deploy.py"
         copied.write_text(DEPLOY.read_text())
         return subprocess.run(
@@ -62,17 +64,18 @@ class DeployTests(unittest.TestCase):
             env={"PATH": "/usr/bin:/bin"},
         )
 
-    def install_source(self, *args):
+    def install_source(self, *args: str) -> int:
         module = load_module()
         old = module.SOURCE_ROOT
         module.SOURCE_ROOT = self.source
         try:
             with redirect_stdout(self.output), redirect_stderr(self.output):
-                return module.main(list(args))
+                result: int = module.main(list(args))
+                return result
         finally:
             module.SOURCE_ROOT = old
 
-    def test_install_all_stages_shared_and_rewrites_links(self):
+    def test_install_all_stages_shared_and_rewrites_links(self) -> None:
         self.assertEqual(
             0, self.install_source("install", "--target", str(self.target), "--all")
         )
@@ -91,7 +94,7 @@ class DeployTests(unittest.TestCase):
         receipt = json.loads((package / ".preflight-owner.json").read_text())
         self.assertIn("SKILL.md", receipt["managed_files"])
 
-    def test_existing_single_skill_install_can_add_second_then_update_all(self):
+    def test_existing_single_skill_install_can_add_second_then_update_all(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -131,7 +134,9 @@ class DeployTests(unittest.TestCase):
         )
         self.assertEqual([], list(self.target.iterdir()))
 
-    def test_without_pstack_all_installs_updates_and_uninstalls_every_skill(self):
+    def test_without_pstack_all_installs_updates_and_uninstalls_every_skill(
+        self,
+    ) -> None:
         self.assertFalse(self.home.exists())
         self.assertEqual(
             0, self.install_source("install", "--target", str(self.target), "--all")
@@ -149,7 +154,9 @@ class DeployTests(unittest.TestCase):
         self.assertEqual([], list(self.target.iterdir()))
         self.assertFalse(self.home.exists())
 
-    def test_removed_execution_skill_is_rejected_before_installing_anything(self):
+    def test_removed_execution_skill_is_rejected_before_installing_anything(
+        self,
+    ) -> None:
         self.assertEqual(
             2,
             self.install_source(
@@ -162,7 +169,9 @@ class DeployTests(unittest.TestCase):
         )
         self.assertFalse(self.target.parent.exists())
 
-    def test_without_pstack_reinstall_updates_preparation_and_preserves_config(self):
+    def test_without_pstack_reinstall_updates_preparation_and_preserves_config(
+        self,
+    ) -> None:
         self.assertEqual(
             0, self.install_source("install", "--target", str(self.target), "--all")
         )
@@ -183,7 +192,7 @@ class DeployTests(unittest.TestCase):
                 self.assertIn("Updated.", (self.target / name / "SKILL.md").read_text())
             self.assertEqual("keep: true\n", (package / "preferences.yaml").read_text())
 
-    def test_preparation_uninstall_and_restore_do_not_require_pstack(self):
+    def test_preparation_uninstall_and_restore_do_not_require_pstack(self) -> None:
         self.assertEqual(
             0, self.install_source("install", "--target", str(self.target), "--all")
         )
@@ -230,7 +239,9 @@ class DeployTests(unittest.TestCase):
         )
         self.assertEqual([], list(self.target.iterdir()))
 
-    def test_without_pstack_project_and_user_installs_preserve_other_skills(self):
+    def test_without_pstack_project_and_user_installs_preserve_other_skills(
+        self,
+    ) -> None:
         project = self.base / "project"
         project.mkdir()
         (project / ".git").write_text("gitdir: worktree-metadata\n")
@@ -251,7 +262,7 @@ class DeployTests(unittest.TestCase):
         )
         self.assertEqual(b"Keep this skill exactly.\n", unrelated.read_bytes())
 
-    def test_uninstall_all_skips_absent_but_refuses_unowned_packages(self):
+    def test_uninstall_all_skips_absent_but_refuses_unowned_packages(self) -> None:
         self.assertEqual(
             0, self.install_source("uninstall", "--target", str(self.target), "--all")
         )
@@ -280,7 +291,9 @@ class DeployTests(unittest.TestCase):
         self.assertTrue((self.target / "define-change").is_dir())
         self.assertEqual("Unowned.\n", (unowned / "keep.txt").read_text())
 
-    def test_reinstall_preserves_unknown_configuration_and_refuses_collision(self):
+    def test_reinstall_preserves_unknown_configuration_and_refuses_collision(
+        self,
+    ) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -311,7 +324,7 @@ class DeployTests(unittest.TestCase):
         )
         self.assertEqual("local", (package / "extra.txt").read_text())
 
-    def test_uninstall_then_explicit_restore(self):
+    def test_uninstall_then_explicit_restore(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -353,7 +366,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(original, restored)
         self.assertFalse(backups[0].exists())
 
-    def test_restore_uses_backup_when_incoming_source_is_unusable(self):
+    def test_restore_uses_backup_when_incoming_source_is_unusable(self) -> None:
         for index, damaged in enumerate(
             ("skills/define-change", "shared", "config/model-roles.default.yaml")
         ):
@@ -436,7 +449,7 @@ class DeployTests(unittest.TestCase):
                     else:
                         self.assertEqual([], list(backups.iterdir()))
 
-    def test_restore_refuses_source_target_overlap_without_mutation(self):
+    def test_restore_refuses_source_target_overlap_without_mutation(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -480,7 +493,7 @@ class DeployTests(unittest.TestCase):
                     },
                 )
 
-    def test_reinstall_fault_restores_old_package(self):
+    def test_reinstall_fault_restores_old_package(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -491,13 +504,15 @@ class DeployTests(unittest.TestCase):
         original_root, original_replace = module.SOURCE_ROOT, module.os.replace
         module.SOURCE_ROOT = self.source
 
-        def fail_stage_replace(source, destination):
+        def fail_stage_replace(
+            source: str | os.PathLike[str], destination: str | os.PathLike[str]
+        ) -> None:
             if (
                 Path(destination) == self.target / "define-change"
                 and ".preflight-stage-" in Path(source).name
             ):
                 raise OSError("injected replacement failure")
-            return original_replace(source, destination)
+            original_replace(source, destination)
 
         module.os.replace = fail_stage_replace
         try:
@@ -514,7 +529,7 @@ class DeployTests(unittest.TestCase):
             (self.target.parent / ".preflight-state" / "pending.json").exists()
         )
 
-    def test_restore_fault_rolls_back_displaced_current_bytes(self):
+    def test_restore_fault_rolls_back_displaced_current_bytes(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -538,13 +553,15 @@ class DeployTests(unittest.TestCase):
         original_root, original_replace = module.SOURCE_ROOT, module.os.replace
         module.SOURCE_ROOT = self.source
 
-        def fail_promotion(source, destination):
+        def fail_promotion(
+            source: str | os.PathLike[str], destination: str | os.PathLike[str]
+        ) -> None:
             if (
                 Path(destination) == self.target / "define-change"
                 and Path(source) == backup
             ):
                 raise OSError("injected restore failure")
-            return original_replace(source, destination)
+            original_replace(source, destination)
 
         module.os.replace = fail_promotion
         try:
@@ -584,7 +601,9 @@ class DeployTests(unittest.TestCase):
             len(list((self.target.parent / ".preflight-backups").iterdir())), 1
         )
 
-    def test_rejects_parent_links_malformed_receipts_and_ancestor_collisions(self):
+    def test_rejects_parent_links_malformed_receipts_and_ancestor_collisions(
+        self,
+    ) -> None:
         actual = self.base / "actual"
         actual.mkdir()
         linked = self.base / "linked"
@@ -625,7 +644,7 @@ class DeployTests(unittest.TestCase):
         )
         self.assertEqual(b"KEEP", (package / "new" / "keep").read_bytes())
 
-    def test_refuses_symlink_overlap_and_pending_without_mutation(self):
+    def test_refuses_symlink_overlap_and_pending_without_mutation(self) -> None:
         outside = self.base / "outside"
         outside.mkdir()
         self.target.parent.mkdir(parents=True)
@@ -661,7 +680,7 @@ class DeployTests(unittest.TestCase):
             ),
         )
 
-    def test_pending_recovery_guidance_accepts_only_bounded_owned_paths(self):
+    def test_pending_recovery_guidance_accepts_only_bounded_owned_paths(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -711,7 +730,7 @@ class DeployTests(unittest.TestCase):
             ),
         )
 
-    def test_real_cli_rejects_unknown_and_duplicate_selection(self):
+    def test_real_cli_rejects_unknown_and_duplicate_selection(self) -> None:
         result = self.run_cli("install", "--target", str(self.target), "nope")
         self.assertNotEqual(0, result.returncode)
         result = self.run_cli(
@@ -738,7 +757,7 @@ class DeployTests(unittest.TestCase):
         finally:
             module.SOURCE_ROOT = old
 
-    def test_unknown_file_survives_incoming_directory_refusal(self):
+    def test_unknown_file_survives_incoming_directory_refusal(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -758,7 +777,7 @@ class DeployTests(unittest.TestCase):
         )
         self.assertEqual(b"KEEP", local.read_bytes())
 
-    def test_malformed_receipts_are_refused_without_changing_package(self):
+    def test_malformed_receipts_are_refused_without_changing_package(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -768,14 +787,15 @@ class DeployTests(unittest.TestCase):
         package = self.target / "define-change"
         receipt = package / ".preflight-owner.json"
         original = json.loads(receipt.read_text())
-        for invalid in (
+        invalid_cases: Sequence[list[Any]] = (
             [{}],
             [[]],
             ["../escape"],
             ["references"],
             ["./SKILL.md"],
             ["SKILL.md", "SKILL.md"],
-        ):
+        )
+        for invalid in invalid_cases:
             with self.subTest(managed=invalid):
                 receipt.write_text(json.dumps({**original, "managed_files": invalid}))
                 self.assertEqual(
@@ -794,7 +814,7 @@ class DeployTests(unittest.TestCase):
         )
         self.assertTrue(package.is_dir())
 
-    def test_existing_lock_refuses_changes_and_is_not_removed(self):
+    def test_existing_lock_refuses_changes_and_is_not_removed(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -812,7 +832,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual("external owner", lock.read_text())
         self.assertTrue((self.target / "define-change").is_dir())
 
-    def test_restore_requires_one_skill_and_valid_backup_id(self):
+    def test_restore_requires_one_skill_and_valid_backup_id(self) -> None:
         for selection in (("--all",), ("define-change", "design-solution")):
             result = self.run_cli(
                 "restore",
@@ -836,7 +856,7 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(2, result.returncode)
             self.assertNotIn("Traceback", result.stderr)
 
-    def test_all_prechecks_do_not_partly_install_on_selection_error(self):
+    def test_all_prechecks_do_not_partly_install_on_selection_error(self) -> None:
         existing = self.target / "design-solution"
         existing.mkdir(parents=True)
         (existing / "unowned.txt").write_text("not ours")
@@ -846,7 +866,7 @@ class DeployTests(unittest.TestCase):
         self.assertFalse((self.target / "define-change").exists())
         self.assertEqual("not ours", (existing / "unowned.txt").read_text())
 
-    def test_partial_pending_write_leaves_current_package_recoverable(self):
+    def test_partial_pending_write_leaves_current_package_recoverable(self) -> None:
         self.assertEqual(
             0,
             self.install_source(
@@ -861,7 +881,7 @@ class DeployTests(unittest.TestCase):
         }
         module = load_module()
 
-        def interrupted_write(record, stream):
+        def interrupted_write(record: object, stream: TextIO) -> None:
             stream.write('{"op":')
             raise OSError("interrupted pending write")
 
@@ -894,7 +914,9 @@ class DeployTests(unittest.TestCase):
             ),
         )
 
-    def test_refuses_writable_or_foreign_sibling_directories_and_shared_parent(self):
+    def test_refuses_writable_or_foreign_sibling_directories_and_shared_parent(
+        self,
+    ) -> None:
         deploy_mod = load_module()
         for mode in (0o775, 0o777, 0o1777):
             with (
@@ -990,7 +1012,7 @@ class DeployTests(unittest.TestCase):
                     self.assertIn(expected_label, err.getvalue())
             sibling.chmod(0o700)
 
-    def test_created_sibling_directories_have_private_mode(self):
+    def test_created_sibling_directories_have_private_mode(self) -> None:
         self.assertEqual(
             0,
             self.install_source(

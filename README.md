@@ -308,13 +308,13 @@ methodology. They do not establish that Preflight fully implements each method o
 
 ## Check the package when you contribute
 
-Run these checks from the Preflight checkout. Development checks use uv, mypy, Ruff, and PyYAML:
+Run these checks from the Preflight checkout. Runtime uses Python 3.10+ and PyYAML; development checks add uv, mypy, pytest, and Ruff (set `PREFLIGHT_REQUIRE_Z3=1` when verifying Z3 fail-closed solver checks):
 
 ```sh
 uv run --locked mypy --config-file pyproject.toml
 uv run --locked ruff check --config pyproject.toml .
 uv run --locked ruff format --check --config pyproject.toml .
-uv run --locked python -m unittest discover -s tests -v
+uv run --locked pytest -ra tests
 ```
 
 Package checks use disposable targets. Before changing real installations, exercise installation

@@ -22,13 +22,13 @@ import uuid
 
 from resolve_model import (
     COMPLEXITIES,
-    ConfigError,
+    ConfigError as ConfigError,
     assignment_values,
     default_path,
     effective_config,
     mapping,
     nonempty,
-    read_yaml,
+    read_yaml as read_yaml,
     yaml,
 )
 
