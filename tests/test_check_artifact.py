@@ -62,7 +62,9 @@ def doc(frontmatter: str, body: str = "\nBody text.\n") -> str:
 
 
 class CheckArtifactMetadataTests(unittest.TestCase):
-    def assert_ok(self, text: str, *, allow_extra_keys: bool = False):
+    def assert_ok(
+        self, text: str, *, allow_extra_keys: bool = False
+    ) -> check_artifact.FileReport:
         report = check_artifact.check_text(
             text, path="doc.md", allow_extra_keys=allow_extra_keys
         )
@@ -71,7 +73,7 @@ class CheckArtifactMetadataTests(unittest.TestCase):
 
     def assert_fails(
         self, text: str, expected_fragment: str, *, allow_extra_keys: bool = False
-    ):
+    ) -> check_artifact.FileReport:
         report = check_artifact.check_text(
             text, path="doc.md", allow_extra_keys=allow_extra_keys
         )
@@ -80,7 +82,7 @@ class CheckArtifactMetadataTests(unittest.TestCase):
         self.assertIn(expected_fragment, joined)
         return report
 
-    def test_all_nine_types_and_seven_lifecycle_situations_pass(self):
+    def test_all_nine_types_and_seven_lifecycle_situations_pass(self) -> None:
         cases = [
             (
                 "requirements_initial",
@@ -184,7 +186,7 @@ class CheckArtifactMetadataTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assert_ok(content)
 
-    def test_identity_and_type_specific_field_validation(self):
+    def test_identity_and_type_specific_field_validation(self) -> None:
         self.assert_fails(
             doc("type: unknown\nid: X-001\nstatus: proposed"),
             "invalid document type",
@@ -245,7 +247,7 @@ class CheckArtifactMetadataTests(unittest.TestCase):
             "missing required field 'affected_scopes'",
         )
 
-    def test_lifecycle_violations_and_type_specific_exceptions(self):
+    def test_lifecycle_violations_and_type_specific_exceptions(self) -> None:
         # Proposed with partial baseline fields or forbidden acceptance/revision fields
         self.assert_fails(
             doc("type: design\nid: DESIGN-001\nstatus: proposed\nbased_on_revision: 1"),
@@ -350,7 +352,7 @@ class CheckArtifactMetadataTests(unittest.TestCase):
                     "must exceed 'based_on_revision'",
                 )
 
-    def test_dates_integers_placeholders_and_frontmatter_syntax(self):
+    def test_dates_integers_placeholders_and_frontmatter_syntax(self) -> None:
         # Unquoted date and invalid calendar dates
         self.assert_fails(
             doc(
@@ -467,7 +469,7 @@ class CheckArtifactBodyTests(unittest.TestCase):
     def _req(self, body: str) -> str:
         return doc("type: requirements\nid: REQUIREMENTS-001\nstatus: proposed", body)
 
-    def test_adr_headings_exact_order_subsections_and_fences(self):
+    def test_adr_headings_exact_order_subsections_and_fences(self) -> None:
         fenced_adr = self._adr(
             ADR_BODY
             + "\n```markdown\n## Fake Inside Backticks\n```\n"
@@ -481,7 +483,7 @@ class CheckArtifactBodyTests(unittest.TestCase):
         closing_hash_adr = self._adr(ADR_BODY.replace("## Context", "## Context ##"))
         self.assertEqual((), check_artifact.check_text(closing_hash_adr).findings)
 
-    def test_adr_headings_missing_extra_duplicate_and_out_of_order(self):
+    def test_adr_headings_missing_extra_duplicate_and_out_of_order(self) -> None:
         missing = self._adr(
             ADR_BODY.replace("## Verification\n\nObserved proof.\n", "")
         )
@@ -516,7 +518,9 @@ class CheckArtifactBodyTests(unittest.TestCase):
         self.assertIn("out-of-order ADR level-two heading", report.findings[0].message)
         self.assertIsNotNone(report.findings[0].line)
 
-    def test_requirements_duplicate_definitions_vs_cross_references_and_fences(self):
+    def test_requirements_duplicate_definitions_vs_cross_references_and_fences(
+        self,
+    ) -> None:
         valid_req = self._req(
             "\n## Obligations\n\n"
             "### REQ-001-001: Validate input\n\nMust validate input.\n\n"
@@ -554,12 +558,14 @@ class CheckArtifactBodyTests(unittest.TestCase):
 
 
 class CheckArtifactCLITests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
-    def run_cli(self, *args, script=SCRIPT, cwd=None):
+    def run_cli(
+        self, *args: str | Path, script: Path = SCRIPT, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *map(str, args)],
             capture_output=True,
@@ -568,7 +574,7 @@ class CheckArtifactCLITests(unittest.TestCase):
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
 
-    def test_allow_extra_keys_and_json_and_exit_codes(self):
+    def test_allow_extra_keys_and_json_and_exit_codes(self) -> None:
         extra_doc = self.root / "extra.md"
         extra_doc.write_text(
             doc(
@@ -618,7 +624,7 @@ class CheckArtifactCLITests(unittest.TestCase):
         self.assertEqual(1, res_text.returncode)
         self.assertIn(f"{bad_doc}: missing required field 'id'", res_text.stdout)
 
-    def test_exit_code_2_on_io_and_encoding_errors(self):
+    def test_exit_code_2_on_io_and_encoding_errors(self) -> None:
         missing = self.root / "missing.md"
         self.assertEqual(2, self.run_cli(missing).returncode)
 
@@ -662,7 +668,7 @@ class CheckArtifactCLITests(unittest.TestCase):
             self.assertEqual(2, res_fifo.returncode)
             self.assertIn("regular", res_fifo.stderr)
 
-    def test_sanitized_accepted_adr_passes(self):
+    def test_sanitized_accepted_adr_passes(self) -> None:
         adr_path = self.root / "adr-001-example-decision.md"
         adr_path.write_text(
             doc(
@@ -676,7 +682,7 @@ class CheckArtifactCLITests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(f"PASS {adr_path}\n", result.stdout)
 
-    def test_isolated_package_install_embeds_and_runs_standalone(self):
+    def test_isolated_package_install_embeds_and_runs_standalone(self) -> None:
         target = self.root / "installed" / "skills"
         install = subprocess.run(
             [
@@ -725,12 +731,14 @@ class CheckArtifactCLITests(unittest.TestCase):
 
 
 class CheckArtifactCrossCheckTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
-    def run_cli(self, *args, cwd=None):
+    def run_cli(
+        self, *args: str | Path, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *map(str, args)],
             capture_output=True,
@@ -801,7 +809,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         ).stdout.strip()
         return repo, commit_sha, tree_sha
 
-    def test_backwards_compat_without_cross_check_and_invalid_repo_root(self):
+    def test_backwards_compat_without_cross_check_and_invalid_repo_root(self) -> None:
         docs_dir = self.root / "docs"
         docs_dir.mkdir()
         adr_file = self.write(
@@ -833,7 +841,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
 
     def test_directory_scan_skips_non_frontmatter_deduplicates_and_refuses_symlinks(
         self,
-    ):
+    ) -> None:
         docs_dir = self.root / "docs"
         self.write("docs/README.md", "# Docs Index\n\nNo frontmatter here.\n")
         self.write("docs/empty.md", "")
@@ -901,7 +909,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertEqual(1, res_unclosed.returncode)
         self.assertIn("unclosed YAML frontmatter", res_unclosed.stdout)
 
-    def test_duplicate_document_ids_and_idless_types(self):
+    def test_duplicate_document_ids_and_idless_types(self) -> None:
         a = self.write(
             "docs/adr-a.md",
             self._adr_doc(
@@ -926,7 +934,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertIn("duplicate document ID 'ADR-001'", cf["message"])
         self.assertIn(str(a), cf["message"])
 
-    def test_supersedes_superseded_by_symmetry_by_id_and_path(self):
+    def test_supersedes_superseded_by_symmetry_by_id_and_path(self) -> None:
         docs = [
             check_artifact.CrossArtifactDoc(
                 path="docs/adr-001.md",
@@ -1023,7 +1031,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertEqual("docs/adr-002.md", findings_2[0].path)
         self.assertIn("does not list ADR-001 in 'supersedes'", findings_2[0].message)
 
-    def test_supersession_cycles_and_self_supersession(self):
+    def test_supersession_cycles_and_self_supersession(self) -> None:
         two_cycle = [
             check_artifact.CrossArtifactDoc(
                 path="a.md",
@@ -1089,7 +1097,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertEqual(1, res.returncode)
         self.assertIn("ADR-009 -> ADR-009", res.stdout)
 
-    def test_stale_references_to_superseded_artifacts_and_exclusions(self):
+    def test_stale_references_to_superseded_artifacts_and_exclusions(self) -> None:
         self.write(
             "docs/adr-001.md",
             self._adr_doc(
@@ -1153,7 +1161,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertEqual(7, finding["line"])
         self.assertIn("ADR-001", finding["message"])
 
-    def test_requirement_to_acceptance_coverage(self):
+    def test_requirement_to_acceptance_coverage(self) -> None:
         req_uncovered = self.write(
             "uncovered/req-001.md",
             doc(
@@ -1211,7 +1219,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertIn("REQ-003-002", res_inline.stdout)
         self.assertNotIn("REQ-003-001", res_inline.stdout)
 
-    def test_repo_grounding_git_refs_and_contract_paths(self):
+    def test_repo_grounding_git_refs_and_contract_paths(self) -> None:
         repo, commit_sha, tree_sha = self._init_git_repo()
 
         design_ok = repo / "docs" / "design-ok.md"
@@ -1302,7 +1310,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
                     "contract_paths", bad_payload["cross_findings"][0]["message"]
                 )
 
-    def test_cli_text_and_json_output_shape(self):
+    def test_cli_text_and_json_output_shape(self) -> None:
         a = self.write(
             "cli/adr-001.md",
             self._adr_doc(
@@ -1336,7 +1344,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
             {"path", "line", "message"}, set(payload["cross_findings"][0].keys())
         )
 
-    def test_cross_check_from_subdirectory_with_relative_repo_root(self):
+    def test_cross_check_from_subdirectory_with_relative_repo_root(self) -> None:
         repo = self.root / "repo"
         subdir = repo / "subdir"
         subdir.mkdir(parents=True)
@@ -1394,7 +1402,7 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         self.assertIs(adr_payload["ok"], True)
         self.assertEqual([], adr_payload["cross_findings"])
 
-    def test_repo_grounding_caches_repeated_refs_and_contract_paths(self):
+    def test_repo_grounding_caches_repeated_refs_and_contract_paths(self) -> None:
         repo, commit_sha, _ = self._init_git_repo()
         docs_dir = repo / "docs"
         design_ok_a = docs_dir / "design-ok-a.md"

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Any
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ import configure_models as configure  # noqa: E402
 
 
 class ConfigurationTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
@@ -29,7 +30,7 @@ class ConfigurationTests(unittest.TestCase):
         shutil.copyfile(ROOT / "config/model-roles.default.yaml", self.defaults)
         self.catalog = self.root / "catalog.json"
         self.plan = self.root / "plan.json"
-        self.catalog_data = {
+        self.catalog_data: dict[str, Any] = {
             "version": 1,
             "runtime": "codex",
             "observed_at": "2026-11-20T12:00:00Z",
@@ -41,10 +42,15 @@ class ConfigurationTests(unittest.TestCase):
         }
         self.save_catalog()
 
-    def save_catalog(self):
+    def save_catalog(self) -> None:
         self.catalog.write_text(json.dumps(self.catalog_data))
 
-    def preview(self, models=None, efforts=None, scope="project"):
+    def preview(
+        self,
+        models: dict[str, str] | None = None,
+        efforts: dict[str, str] | None = None,
+        scope: str = "project",
+    ) -> dict[str, Any]:
         return configure.preview(
             self.catalog,
             self.repo,
@@ -55,14 +61,16 @@ class ConfigurationTests(unittest.TestCase):
             defaults=self.defaults,
         )
 
-    def save_plan(self, result):
+    def save_plan(self, result: dict[str, Any]) -> None:
         self.plan.write_text(json.dumps(result))
 
-    def config(self, path, text):
+    def config(self, path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def cli(self, *arguments, script=None):
+    def cli(
+        self, *arguments: str | Path, script: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 sys.executable,
@@ -74,7 +82,7 @@ class ConfigurationTests(unittest.TestCase):
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
 
-    def test_preview_is_read_only_and_enumerates_every_assignment(self):
+    def test_preview_is_read_only_and_enumerates_every_assignment(self) -> None:
         before = self.defaults.read_bytes()
         result = self.preview({"standard": "available", "judgment": "available"})
         self.assertFalse(self.target.parent.exists())
@@ -88,7 +96,7 @@ class ConfigurationTests(unittest.TestCase):
         )
         self.assertEqual({"available"}, {a["model"] for a in result["assignments"]})
 
-    def test_new_project_inherits_user_customization(self):
+    def test_new_project_inherits_user_customization(self) -> None:
         self.config(
             self.user,
             "version: 2\ndefaults:\n  reasoning_effort: high\n"
@@ -103,12 +111,12 @@ class ConfigurationTests(unittest.TestCase):
             result["workflows"]["domain"]["roles"]["author"]["reasoning_effort"],
         )
 
-    def test_project_override_does_not_merge_user_override(self):
+    def test_project_override_does_not_merge_user_override(self) -> None:
         self.config(self.user, "version: 2\nmodels: {standard: unavailable}\n")
         self.config(self.target, "version: 2\n")
         self.assertTrue(self.preview()["assignments"])
 
-    def test_user_preview_discloses_project_shadow(self):
+    def test_user_preview_discloses_project_shadow(self) -> None:
         self.config(self.target, "version: 2\n")
         result = self.preview(scope="user")
         self.assertTrue(any("shadows" in warning for warning in result["warnings"]))
@@ -117,7 +125,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue(self.user.is_file())
         self.assertEqual("version: 2\n", self.target.read_text())
 
-    def test_existing_file_backup_is_exact_and_update_preserves_mode(self):
+    def test_existing_file_backup_is_exact_and_update_preserves_mode(self) -> None:
         original = b"# custom comment\nversion: 2\n"
         self.target.parent.mkdir()
         self.target.write_bytes(original)
@@ -133,7 +141,7 @@ class ConfigurationTests(unittest.TestCase):
         )
         self.assertFalse(self.target.with_name(self.target.name + ".lock").exists())
 
-    def test_noop_preserves_exact_bytes_and_creates_no_backup(self):
+    def test_noop_preserves_exact_bytes_and_creates_no_backup(self) -> None:
         original = "# retain comments\nversion: 2\nmodels: {standard: available}\n"
         self.config(self.target, original)
         self.save_plan(self.preview({"standard": "available"}))
@@ -142,7 +150,9 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(original, self.target.read_text())
         self.assertEqual([self.target], list(self.target.parent.iterdir()))
 
-    def test_changed_default_catalog_target_and_inherited_user_are_refused(self):
+    def test_changed_default_catalog_target_and_inherited_user_are_refused(
+        self,
+    ) -> None:
         for name in ("defaults", "catalog", "target", "user"):
             with self.subTest(name=name):
                 self.config(self.user, "version: 2\n")
@@ -159,14 +169,14 @@ class ConfigurationTests(unittest.TestCase):
                 else:
                     path.write_bytes(old)
 
-    def test_changed_project_shadow_is_refused_for_user_plan(self):
+    def test_changed_project_shadow_is_refused_for_user_plan(self) -> None:
         self.save_plan(self.preview(scope="user"))
         self.config(self.target, "version: 2\n")
         with self.assertRaisesRegex(configure.ConfigError, "changed"):
             configure.write_plan(self.plan, self.catalog)
         self.assertFalse(self.user.exists())
 
-    def test_tampered_plan_is_refused(self):
+    def test_tampered_plan_is_refused(self) -> None:
         plan = self.preview()
         plan["proposed_yaml"] = "version: 2\nmodels: {standard: unavailable}\n"
         self.save_plan(plan)
@@ -174,7 +184,7 @@ class ConfigurationTests(unittest.TestCase):
             configure.write_plan(self.plan, self.catalog)
         self.assertFalse(self.target.exists())
 
-    def test_missing_model_and_effort_capability_are_refused(self):
+    def test_missing_model_and_effort_capability_are_refused(self) -> None:
         with self.assertRaisesRegex(configure.ConfigError, "absent"):
             self.preview({"standard": "unknown"})
         self.catalog_data["models"][0]["supported_reasoning_efforts"] = ["high"]
@@ -188,13 +198,13 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configure.ConfigError, "explicit supported"):
             self.preview()
 
-    def test_empty_effort_capability_never_implies_support(self):
+    def test_empty_effort_capability_never_implies_support(self) -> None:
         self.catalog_data["models"][0]["supported_reasoning_efforts"] = []
         self.save_catalog()
         with self.assertRaisesRegex(configure.ConfigError, "does not support"):
             self.preview()
 
-    def test_catalog_requires_a_valid_timezone_aware_rfc3339_timestamp(self):
+    def test_catalog_requires_a_valid_timezone_aware_rfc3339_timestamp(self) -> None:
         for timestamp in (
             "not-a-date",
             "2026-11-20T12:00:00",
@@ -213,7 +223,7 @@ class ConfigurationTests(unittest.TestCase):
                 self.save_catalog()
                 self.assertTrue(self.preview()["assignments"])
 
-    def test_defaults_and_catalog_cannot_be_configuration_targets(self):
+    def test_defaults_and_catalog_cannot_be_configuration_targets(self) -> None:
         for target in (self.defaults, self.catalog):
             with (
                 self.subTest(target=target),
@@ -230,7 +240,7 @@ class ConfigurationTests(unittest.TestCase):
                     target=target,
                 )
 
-    def test_unspecified_complexity_and_removed_profiles_fail_closed(self):
+    def test_unspecified_complexity_and_removed_profiles_fail_closed(self) -> None:
         self.config(
             self.target,
             "version: 2\nworkflows:\n  domain:\n    roles:\n      author:\n        reasoning_effort: ultra\n",
@@ -243,7 +253,7 @@ class ConfigurationTests(unittest.TestCase):
                 with self.assertRaises(configure.ConfigError):
                     self.preview()
 
-    def test_explicit_effort_leaf_edit_and_unknown_alias_path(self):
+    def test_explicit_effort_leaf_edit_and_unknown_alias_path(self) -> None:
         result = self.preview(
             efforts={"workflows.domain.roles.author.reasoning_effort": "medium"}
         )
@@ -264,7 +274,7 @@ class ConfigurationTests(unittest.TestCase):
                 efforts={"workflows.domain.roles.typo.reasoning_effort": "medium"}
             )
 
-    def test_claude_confirmed_literal_aliases_are_not_expanded(self):
+    def test_claude_confirmed_literal_aliases_are_not_expanded(self) -> None:
         self.catalog_data.update(runtime="claude-code", provenance="user-confirmed")
         self.catalog_data["models"] = [
             {"selector": "sonnet", "supported_reasoning_efforts": ["medium", "high"]}
@@ -277,7 +287,7 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configure.ConfigError, "user-confirmed"):
             self.preview()
 
-    def test_symlink_file_ancestor_and_nonregular_targets_are_refused(self):
+    def test_symlink_file_ancestor_and_nonregular_targets_are_refused(self) -> None:
         self.target.parent.mkdir()
         self.target.symlink_to(self.user)
         with self.assertRaisesRegex(configure.ConfigError, "symlinks"):
@@ -293,7 +303,7 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configure.ConfigError, "symlinks"):
             self.preview()
 
-    def test_actual_macos_tmp_alias_supports_preview_and_write(self):
+    def test_actual_macos_tmp_alias_supports_preview_and_write(self) -> None:
         alias, destination = Path("/tmp"), Path("/private/tmp")
         if not alias.is_symlink() or alias.resolve() != destination:
             self.skipTest("verified macOS /tmp system alias is unavailable")
@@ -326,7 +336,7 @@ class ConfigurationTests(unittest.TestCase):
                 configure.read_yaml(project / ".preflight/model-roles.yaml"),
             )
 
-    def test_actual_macos_var_alias_passes_read_only_path_guard(self):
+    def test_actual_macos_var_alias_passes_read_only_path_guard(self) -> None:
         alias, destination = Path("/var"), Path("/private/var")
         if not alias.is_symlink() or alias.resolve() != destination:
             self.skipTest("verified macOS /var system alias is unavailable")
@@ -340,7 +350,7 @@ class ConfigurationTests(unittest.TestCase):
         except PermissionError:
             self.skipTest("sandbox denies access to /var/tmp")
 
-    def test_writer_lock_refuses_update_without_overwriting(self):
+    def test_writer_lock_refuses_update_without_overwriting(self) -> None:
         self.config(self.target, "version: 2\n")
         self.save_plan(self.preview({"standard": "available"}))
         lock = self.target.with_name(self.target.name + ".lock")
@@ -350,7 +360,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual("version: 2\n", self.target.read_text())
         self.assertEqual("another writer", lock.read_text())
 
-    def test_cli_preview_write_resolve_and_nonoverwriting_plan(self):
+    def test_cli_preview_write_resolve_and_nonoverwriting_plan(self) -> None:
         args = (
             "preview",
             "--catalog",
@@ -390,7 +400,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_cli_saved_plan_reconstructs_multiple_models_and_efforts_deterministically(
         self,
-    ):
+    ) -> None:
         result = self.cli(
             "preview",
             "--catalog",
@@ -426,7 +436,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual("high", roles["author"]["reasoning_effort"])
         self.assertEqual("medium", roles["reviewer"]["reasoning_effort"])
 
-    def test_installed_sibling_defaults_and_helper_are_self_contained(self):
+    def test_installed_sibling_defaults_and_helper_are_self_contained(self) -> None:
         installed = self.root / "installed"
         installed.mkdir()
         for name in ("configure_models.py", "resolve_model.py"):
@@ -452,7 +462,7 @@ class ConfigurationTests(unittest.TestCase):
             json.loads(result.stdout)["defaults_path"],
         )
 
-    def test_claude_discover_explains_manual_path_without_writing(self):
+    def test_claude_discover_explains_manual_path_without_writing(self) -> None:
         result = self.cli(
             "discover", "--runtime", "claude-code", "--output", self.root / "new.json"
         )
@@ -461,7 +471,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertFalse((self.root / "new.json").exists())
 
-    def test_antigravity_discover_explains_manual_path_without_writing(self):
+    def test_antigravity_discover_explains_manual_path_without_writing(self) -> None:
         result = self.cli(
             "discover", "--runtime", "antigravity", "--output", self.root / "new.json"
         )
@@ -471,7 +481,9 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertFalse((self.root / "new.json").exists())
 
-    def test_antigravity_tier_catalog_previews_writes_warns_and_checks_provenance(self):
+    def test_antigravity_tier_catalog_previews_writes_warns_and_checks_provenance(
+        self,
+    ) -> None:
         self.catalog_data.update(runtime="antigravity", provenance="user-confirmed")
         self.catalog_data["models"] = [
             {"selector": "inherit", "reasoning_effort_unsupported": True},
@@ -501,7 +513,9 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configure.ConfigError, "user-confirmed"):
             self.preview({"standard": "inherit", "judgment": "pro"})
 
-    def test_antigravity_empty_efforts_without_unsupported_flag_fails_closed(self):
+    def test_antigravity_empty_efforts_without_unsupported_flag_fails_closed(
+        self,
+    ) -> None:
         self.catalog_data.update(runtime="antigravity", provenance="user-confirmed")
         self.catalog_data["models"] = [
             {"selector": "inherit", "supported_reasoning_efforts": []},
@@ -511,7 +525,7 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(configure.ConfigError, "does not support"):
             self.preview({"standard": "inherit", "judgment": "pro"})
 
-    def test_antigravity_reasoning_effort_unsupported_validation_errors(self):
+    def test_antigravity_reasoning_effort_unsupported_validation_errors(self) -> None:
         self.catalog_data.update(runtime="antigravity", provenance="user-confirmed")
         for invalid in (
             {
@@ -555,7 +569,7 @@ class ConfigurationTests(unittest.TestCase):
 
 
 class CodexDiscoveryTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
@@ -612,7 +626,7 @@ for line in sys.stdin:
         self.environment.start()
         self.addCleanup(self.environment.stop)
 
-    def test_handshake_pagination_literal_selectors_and_no_inference(self):
+    def test_handshake_pagination_literal_selectors_and_no_inference(self) -> None:
         catalog = configure.discover_codex()
         self.assertEqual(
             ["literal-one", "literal-two"],
@@ -626,7 +640,9 @@ for line in sys.stdin:
         self.assertEqual("page-two", requests[-1]["params"]["cursor"])
         self.assertEqual("codex-app-server", catalog["provenance"])
 
-    def test_timeout_protocol_error_output_limit_and_pagination_fail_closed(self):
+    def test_timeout_protocol_error_output_limit_and_pagination_fail_closed(
+        self,
+    ) -> None:
         for mode, message in (
             ("timeout", "timed out"),
             ("malformed", "invalid message"),

@@ -9,7 +9,7 @@ import skill_install as installer
 
 
 class InstallTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
@@ -21,10 +21,12 @@ class InstallTests(unittest.TestCase):
         self.root = self.base / "profile" / "skills"
         self.skills = {"example": self.source}
 
-    def run_install(self, operation="install", skills=None):
+    def run_install(
+        self, operation: str = "install", skills: dict[str, Path] | None = None
+    ) -> list[str]:
         return installer.install_links(operation, self.root, skills or self.skills)
 
-    def test_link_reads_live_source_and_uninstall_leaves_source(self):
+    def test_link_reads_live_source_and_uninstall_leaves_source(self) -> None:
         self.run_install()
         dst = self.root / "example"
         self.assertTrue(dst.is_symlink())
@@ -35,7 +37,7 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(dst.is_symlink())
         self.assertTrue((self.source / "SKILL.md").is_file())
 
-    def test_migration_preserves_every_local_file_in_backup(self):
+    def test_migration_preserves_every_local_file_in_backup(self) -> None:
         dst = self.root / "example"
         dst.mkdir(parents=True)
         (dst / "SKILL.md").write_text("---\nname: example\n---\nLocal revision\n")
@@ -49,7 +51,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual("custom: true\n", (backups[0] / "local.yaml").read_text())
         self.assertTrue(dst.is_symlink())
 
-    def test_unrelated_link_stops_whole_selection(self):
+    def test_unrelated_link_stops_whole_selection(self) -> None:
         other = self.base / "other"
         other.mkdir()
         self.root.mkdir(parents=True)
@@ -62,14 +64,14 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.root / "second").exists())
         self.assertEqual(other.resolve(), (self.root / "example").resolve())
 
-    def test_failed_replacement_restores_copy(self):
+    def test_failed_replacement_restores_copy(self) -> None:
         dst = self.root / "example"
         dst.mkdir(parents=True)
         text = "---\nname: example\n---\nLocal\n"
         (dst / "SKILL.md").write_text(text)
         rename = Path.rename
 
-        def fail_staged(path, target):
+        def fail_staged(path: Path, target: Path) -> Path:
             if path.is_symlink():
                 raise OSError("simulated link publication failure")
             return rename(path, target)
@@ -80,7 +82,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(text, (dst / "SKILL.md").read_text())
         self.assertFalse((self.root.parent / ".preflight-link-install.lock").exists())
 
-    def test_installed_selection_does_not_reinstall_removed_skills(self):
+    def test_installed_selection_does_not_reinstall_removed_skills(self) -> None:
         self.run_install()
         with patch.object(installer, "catalog", return_value=self.skills):
             self.assertEqual(
@@ -97,7 +99,7 @@ class InstallTests(unittest.TestCase):
             )
         self.assertFalse((self.root / "example").exists())
 
-    def test_preparation_link_cli_has_no_external_workflow_dependency(self):
+    def test_preparation_link_cli_has_no_external_workflow_dependency(self) -> None:
         source = self.base / "repo/skills/define-change"
         source.mkdir(parents=True)
         (source / "SKILL.md").write_text("---\nname: define-change\n---\nStandalone.\n")
@@ -124,14 +126,14 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.root / "define-change").exists())
         self.assertTrue((source / "SKILL.md").is_file())
 
-    def test_linked_preflight_shared_guidance_and_defaults_resolve(self):
+    def test_linked_preflight_shared_guidance_and_defaults_resolve(self) -> None:
         source = installer.REPO / "skills/define-change"
         installer.install_links("install", self.root, {"define-change": source})
         linked = self.root / "define-change"
         self.assertTrue((linked / "../../shared/principles.md").is_file())
         self.assertTrue((linked / "../../config/model-roles.default.yaml").is_file())
 
-    def test_symlink_directory_and_source_overlap_are_rejected(self):
+    def test_symlink_directory_and_source_overlap_are_rejected(self) -> None:
         self.root.parent.mkdir(parents=True)
         self.root.symlink_to(self.source)
         with self.assertRaises(ValueError):
@@ -140,10 +142,11 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             installer.install_links("install", self.source, self.skills)
 
-    def test_preflight_user_install_links_and_converts_existing_copy(self):
+    def test_preflight_user_install_links_and_converts_existing_copy(self) -> None:
         spec = importlib.util.spec_from_file_location(
             "preflight_deploy", installer.REPO / "deploy.py"
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)

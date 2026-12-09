@@ -16,7 +16,7 @@ LINK = re.compile(r"\]\(([^)]+)\)")
 
 
 class PackageTests(unittest.TestCase):
-    def assert_local_links(self, content_root, boundary):
+    def assert_local_links(self, content_root: Path, boundary: Path) -> None:
         for document in content_root.rglob("*.md"):
             for link in LINK.findall(document.read_text()):
                 if "://" in link or link.startswith("#"):
@@ -26,11 +26,11 @@ class PackageTests(unittest.TestCase):
                     self.assertTrue(destination.is_relative_to(boundary.resolve()))
                     self.assertTrue(destination.is_file(), str(destination))
 
-    def test_source_links_resolve_within_the_pack(self):
+    def test_source_links_resolve_within_the_pack(self) -> None:
         self.assert_local_links(ROOT / "skills", ROOT)
         self.assert_local_links(ROOT / "shared", ROOT)
 
-    def test_pack_navigation_resolves(self):
+    def test_pack_navigation_resolves(self) -> None:
         documents = (ROOT / "README.md",)
         for document in documents:
             for link in LINK.findall(document.read_text()):
@@ -39,7 +39,9 @@ class PackageTests(unittest.TestCase):
                 with self.subTest(document=document, link=link):
                     self.assertTrue((document.parent / link.split("#", 1)[0]).exists())
 
-    def test_real_packages_install_individually_with_self_contained_references(self):
+    def test_real_packages_install_individually_with_self_contained_references(
+        self,
+    ) -> None:
         for name in SKILLS:
             with self.subTest(skill=name), tempfile.TemporaryDirectory() as temporary:
                 target = Path(temporary) / "skills"
@@ -73,12 +75,12 @@ class PackageTests(unittest.TestCase):
 
     def test_preparation_cli_lifecycle_preserves_config_and_metadata(
         self,
-    ):
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "skills"
             package = target / "design-solution"
 
-            def run(operation, *extra):
+            def run(operation: str, *extra: str) -> None:
                 result = subprocess.run(
                     [
                         sys.executable,
@@ -141,7 +143,7 @@ class PackageTests(unittest.TestCase):
                 },
             )
 
-    def test_isolated_install_embeds_and_executes_deterministic_verifiers(self):
+    def test_isolated_install_embeds_and_executes_deterministic_verifiers(self) -> None:
         mermaid_doc = "\n".join(
             [
                 "```mermaid",
