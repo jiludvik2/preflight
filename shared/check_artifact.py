@@ -1915,6 +1915,9 @@ def _check_requirement_coverage(docs: Sequence[CrossArtifactDoc]) -> list[Findin
     return findings
 
 
+_GIT_TIMEOUT_SECONDS = 30
+
+
 def _validate_git_commit_ref(ref: str, resolved_root: Path) -> str | None:
     if not ref or "\0" in ref or ref.startswith("-") or any(ch.isspace() for ch in ref):
         return f"invalid 'based_on_ref' {ref!r}: must be a non-empty Git commit ref without leading '-' or whitespace"
@@ -1937,7 +1940,10 @@ def _validate_git_commit_ref(ref: str, resolved_root: Path) -> str | None:
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=_GIT_TIMEOUT_SECONDS,
             )
+        except subprocess.TimeoutExpired:
+            return f"cannot verify 'based_on_ref' {ref!r}: git timed out after {_GIT_TIMEOUT_SECONDS}s"
         except OSError as error:
             return f"cannot verify 'based_on_ref' {ref!r}: {error}"
         if branch_check.returncode == 0:
@@ -1964,7 +1970,10 @@ def _validate_git_commit_ref(ref: str, resolved_root: Path) -> str | None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        return f"cannot verify 'based_on_ref' {ref!r}: git timed out after {_GIT_TIMEOUT_SECONDS}s"
     except OSError as error:
         return f"cannot verify 'based_on_ref' {ref!r}: {error}"
     if cat_check.returncode != 0 or cat_check.stdout.strip() != "commit":
