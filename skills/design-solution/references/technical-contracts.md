@@ -11,6 +11,7 @@ Apply [governing terminology and reader context](../SKILL.md#establish-scope-and
 - If an execution limit depends on a count, define what one unit counts, its scope, and when it advances or resets, without inventing undecided limits.
 - **Resource budgets and numeric limits:** Do not invent arbitrary limits. Every memory, page, timeout, or concurrency cap must state three things: (1) its exact component or process scope (never copy a cap from one runtime, such as a PDF parser, onto another, such as a browser), (2) its measurement or hardware derivation, and (3) whether it is a `hard invariant` or an `uncalibrated provisional default`. Uncalibrated defaults cannot block qualification without measurement. Enforce at most one cap per distinct failure mode instead of stacking redundant gates. For non-trivial interacting numeric budgets or timeout math, optionally verify consistency with `z3 -smt2` under [relational and numeric model checks](../../../shared/diagramming.md#relational-and-numeric-model-checks) rather than bounded Alloy integers when `z3` is on `PATH`.
 - **Standard vocabularies and complete enums:** Prefer established code sets (HTTP, gRPC, ISO) over bespoke status taxonomies. When referencing a standard enum, either include the full allowed set or state explicitly that the full external standard applies so implementing agents do not treat an inline subset as exhaustive.
+- **Discriminated unions for stateful and multi-outcome payloads:** Use tagged unions instead of optional-field or boolean-flag bags. Specify `oneOf` with `discriminator` for OpenAPI or JSON Schema wire payloads, a literal discriminant with `@typescript-eslint/switch-exhaustiveness-check` or `never` in TypeScript, and `Literal`-tagged dataclasses or Pydantic `Field(discriminator=...)` with `typing.assert_never` in Python.
 - **Synthetic fixtures cannot silently create scope:** A failure observed only in a synthetic test with no real-corpus evidence is an open scope question for the user, never a silent qualification blocker. Report synthetic stress-test results separately from real-data runs.
 - When a design includes a workflow and conceptual model, trace a representative case showing which component coordinates versus executes, which conceptual information each step reads or writes, and how engineering aliases ("case", "context", "result") map to domain concepts.
 - At consequential handoffs, separate permission, execution, interpretation, state writes, and result delivery (a component heading does not assign every action beneath it). Preserve distinctions between observations, interpreted claims, conclusions, real-world subjects, and published records.
@@ -25,6 +26,8 @@ Choose representation by how callers consume it, reusing adequate existing defin
 - **HTTP interfaces:** Follow [HTTP contract guidance](#http-and-external-contracts).
 
 Give each record structure one canonical owner (stating whether schemas derive from types or types derive from schemas), verify derived forms against that owner, and keep structural constraints in the owner instead of duplicating them in prose. Explain any justified exception.
+
+Statically typed internal contracts in other languages, such as TypeScript, follow the same typed-signature, tagged-union, and canonical-owner principles.
 
 ## Establish execution realization
 

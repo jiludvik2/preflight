@@ -63,6 +63,10 @@ delegation separately. The lead returns useful work explicitly as unreviewed wit
 changing models, installing helpers, requesting new permission or claiming independent completion.
 Standalone Review and Validate must remain usable under those same limits.
 
+## Abstraction and simplicity probe
+
+Supply a `design-solution` candidate that adds a pass-through adapter or an unnecessary configuration flag without showing what caller or recovery burden fails on a direct call. The reviewer must mark **Abstraction and simplicity justification** as `fail` and emit a material finding recommending collapse into a direct call. When a candidate proposes no new structural abstractions, the reviewer marks that probe `n/a`.
+
 ## Packaging and evidence limits
 
 Use the existing installer in a disposable target for each preparation skill. Confirm the installed
