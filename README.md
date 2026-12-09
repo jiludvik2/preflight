@@ -140,7 +140,10 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 [design modelling](skills/design-solution/references/models.md) guidance.
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
-when useful. The public skills do not run formal model checking or require pstack.
+when useful; statecharts do not require `pstack` or TLA+/TLC. When `elinvar` or `z3` is already on
+`PATH`, either skill may run optional bounded relational, SQL schema, decision-table, or numeric
+checks per [relational and numeric model checks](shared/diagramming.md#relational-and-numeric-model-checks),
+falling back cleanly to Mermaid diagrams and manual review when absent without installing dependencies.
 
 Both skills support editable Mermaid diagrams. Conceptual class diagrams and activity flowcharts
 can explain business meaning. Technical views also support Mermaid C4, entity-relationship,

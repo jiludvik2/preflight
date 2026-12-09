@@ -52,7 +52,7 @@ Run [context analysis](domain-meaning.md#contexts-and-relationships) first. Show
 
 ### Concepts and relationships
 
-Use UML-style conceptual class notation (or repo equivalent) with governing terms. Distinguish identity, membership, and association; name meaningful relationships and cardinalities; keep concepts independent of storage and preserve actual scope (do not infer whole-subject effects from subsets).
+Use UML-style conceptual class notation (or repo equivalent) with governing terms. Distinguish identity, membership, and association; name meaningful relationships and cardinalities; keep concepts independent of storage and preserve actual scope (do not infer whole-subject effects from subsets). When cross-entity rules, uniqueness, acyclicity, or cardinality invariants are non-trivial, optionally verify them with `elinvar` under [relational and numeric model checks](../../../shared/diagramming.md#relational-and-numeric-model-checks).
 
 For contribution graphs, separate necessary results from alternatives, share child nodes only when outcome and criteria match, and distinguish contribution from execution order. For traceability matrices, link obligations to exact output revisions and expose missing or stale links.
 
@@ -68,7 +68,7 @@ Follow [shared diagramming](../../../shared/diagramming.md#statecharts-and-merma
 
 ### Decisions and coverage
 
-State the decision question, inputs and allowed values, outputs, wildcard meaning, unknown-vs-false distinction, and hit policy (for example Unique, without inventing precedence from row order). Check reachable overlaps, uncovered combinations, boundaries, and exclusions (an example per row never proves overlap or gap coverage). Do not claim executable DMN conformance from a Markdown table.
+State the decision question, inputs and allowed values, outputs, wildcard meaning, unknown-vs-false distinction, and hit policy (for example Unique, without inventing precedence from row order). Check reachable overlaps, uncovered combinations, boundaries, and exclusions (an example per row never proves overlap or gap coverage); use optional `z3 -smt2` under [relational and numeric model checks](../../../shared/diagramming.md#relational-and-numeric-model-checks) for non-trivial decision tables or numeric thresholds when on `PATH`. Do not claim executable DMN conformance from a Markdown table.
 
 ### Time constraints and timelines
 
@@ -84,4 +84,4 @@ Place each view beside its owning rules or in the owning domain document. State 
 
 ## Verify and report
 
-Run [independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection), [consistency comparison](../../../shared/principles.md#compare-related-representations) across concepts, guards, flows, lifecycles, and contexts, and [four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification) (describe Mermaid class/flow views as UML-style rather than full UML conformance). Report created or revised views, locations, gaps, performed checks, and unverified limits.
+Run [independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection), [consistency comparison](../../../shared/principles.md#compare-related-representations) across concepts, guards, flows, lifecycles, and contexts, and [four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification) (describe Mermaid class/flow views as UML-style rather than full UML conformance), plus optional [Elinvar or Z3 checks](../../../shared/diagramming.md#relational-and-numeric-model-checks) when applicable and on `PATH`. Report created or revised views, locations, gaps, performed checks, and unverified limits.
