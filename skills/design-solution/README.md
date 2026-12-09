@@ -124,7 +124,11 @@ Rendering depends on your tools and viewer, so ask the agent to report any rende
 could not complete.
 
 State models use Mermaid state diagrams and their supported state-machine features. Source
-review, syntax, rendering and viewer checks remain distinct. No pstack or formal checker is required.
+review, syntax, rendering and viewer checks remain distinct. No pstack or formal checker is required;
+when optional [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational and SQL schema
+model finder) or [`Z3`](https://github.com/Z3Prover/z3) (SMT solver) CLIs are already on `PATH`,
+optional bounded relational, SQL schema, and numeric or decision-table checks run under
+[model verification guidance](references/models.md#authority-and-proof) and fall back cleanly when absent.
 
 For model selection by the skill:
 

@@ -35,7 +35,7 @@ Use a requirements brief for intended behavior and acceptance examples, and a do
 <a id="model-requirements-when-requested"></a>
 ### 3. Model requirements and domain meaning proportionately
 
-During Draft and substantive Revise, use the [question-to-technique aid](references/models.md#choose-a-technique-for-the-question) and [modelling guidance](references/models.md) to include the smallest set of views that explains materially distinct rules (simple isolated rules need only a boundary example; place views beside their owning rules, not in a separate portfolio). State-transition views where event effects depend on state use [state-transition guidance](references/models.md#state-transitions). *"Suggest where modelling would help"* returns recommendations only; Review and Validate assess adequacy read-only.
+During Draft and substantive Revise, use the [question-to-technique aid](references/models.md#choose-a-technique-for-the-question) and [modelling guidance](references/models.md) to include the smallest set of views that explains materially distinct rules (simple isolated rules need only a boundary example; place views beside their owning rules, not in a separate portfolio). State-transition views where event effects depend on state use [state-transition guidance](references/models.md#state-transitions); non-trivial relational invariants or decision/numeric boundaries may add optional [Elinvar or Z3 checks](references/models.md#verify-and-report) when on `PATH`. *"Suggest where modelling would help"* returns recommendations only; Review and Validate assess adequacy read-only.
 
 ### 4. Develop in focused rounds
 

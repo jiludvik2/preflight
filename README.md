@@ -140,7 +140,13 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 [design modelling](skills/design-solution/references/models.md) guidance.
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
-when useful. The public skills do not run formal model checking or require pstack.
+when useful; statecharts do not require `pstack` or TLA+/TLC. When optional CLIs you install on
+`PATH` are available, namely [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational
+and SQL schema model finder) or [`Z3`](https://github.com/Z3Prover/z3) (SMT solver for numeric
+limits and decision tables), either skill may run bounded relational, SQL schema, decision-table,
+or numeric checks per [relational and numeric model checks](shared/diagramming.md#relational-and-numeric-model-checks).
+Preflight never installs either binary automatically and falls back cleanly to Mermaid diagrams and
+manual review when absent.
 
 Both skills support editable Mermaid diagrams. Conceptual class diagrams and activity flowcharts
 can explain business meaning. Technical views also support Mermaid C4, entity-relationship,

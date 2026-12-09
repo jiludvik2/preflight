@@ -16,6 +16,7 @@ Connect Preflight preparation to your chosen implementation workflow without add
 | Fast pre-code sketching (outside Preflight) | Module, type, and function-signature sketches inside already-settled contracts. |
 | Design bakeoffs and adversarial stress tests (outside Preflight) | Multi-candidate comparisons and adversarial stress tests of contested designs or code diffs. |
 | Lifecycle state models versus formal verification (outside Preflight) | Single or paired lifecycle state models with reader-facing Mermaid `stateDiagram-v2` charts stay in `define-change` or `design-solution`. Multi-thread concurrency protocols, sequential invariant proofs, or bounded code verification beyond Mermaid state models route to separate formal verification tools outside Preflight. |
+| Optional `elinvar` and `z3` CLIs | Bounded relational domain or component invariants, vacuity checks, Alloy 6 temporal `--induction`, and SQL schema or migration diffs using `elinvar`, plus numeric limits and decision-table checks using `z3 -smt2`, when available on `PATH` ([shared diagramming](diagramming.md#relational-and-numeric-model-checks)). |
 
 ## Information the lead needs
 

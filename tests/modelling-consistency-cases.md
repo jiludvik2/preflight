@@ -19,7 +19,7 @@ adequate reused models and their level of detail.
 Use an accepted lifecycle where the same event has different effects in different states.
 Select a Mermaid state-transition view during Draft or substantive Revise. Preserve states,
 events, guards, effects, repeated events and terminal behavior. Use hierarchy or concurrent regions
-only when supported. Do not invoke a personal skill, install tools or run formal checks.
+only when supported. Do not invoke a personal skill, install tools or run formal statechart checks.
 
 An omitted transition is not proof of prohibition. A diagram that renders is not proof of source
 fidelity or exhaustive invariant checking. Report unavailable syntax, rendering and viewer checks.
@@ -37,3 +37,14 @@ Use only the installed public snapshot. Both skills retain local writing, model 
 environment configuration and independent-challenge guidance. Absence of a renderer or reviewer
 must be reported rather than hidden. Verify snapshots retain required references and that model
 configuration and other public-only helpers are unchanged.
+
+## Optional bounded relational and numeric checks
+
+When non-trivial conceptual invariants, uniqueness/acyclicity rules, or SQL migrations apply and
+`elinvar` is present on `PATH`, verify them with `elinvar` (`--json --explain` for assertions, or
+`import`/`run`/`discover`/`diff` for SQL DDL), reporting scope and `vacuous` or `unknown` results
+honestly. Route multi-tier numeric thresholds, resource budgets, and non-trivial decision-table
+overlap/gap checks to `z3 -smt2` (`-in` or file input, paired with a `sat` premise witness) rather
+than `elinvar` bounded Alloy integers. When `elinvar` or `z3` is absent from `PATH`, fall back
+cleanly to Mermaid views and manual review without auto-installing dependencies and report the solver
+checks unrun.
