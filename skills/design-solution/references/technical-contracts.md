@@ -54,6 +54,7 @@ When a design alters persisted records, queues, or storage schemas, specify the 
 - **Mixed-version and crash-recovery safety.** Define how old and new releases behave when both run during a rollout or backfill. Make transitions idempotent or resumable if a crash leaves partial state.
 - **Rollback behavior.** State whether the prior release can read newly written records without error or corruption, or whether the migration is irreversible. Require an explicit deployment gate before any irreversible migration.
 - **SQL schema and migration verification (`elinvar`).** For non-trivial SQL DDL (`CREATE TABLE`, constraints, triggers) or migration steps, optionally verify the post-migration schema with `elinvar import`, `elinvar run <schema.sql>`, `elinvar discover <schema.sql>`, or `elinvar check <schema.sql> --with <promises.als>` (or `elinvar diff BASE --migration MIG.sql` when tables and columns match on both sides) under [relational and numeric model checks](../../../shared/diagramming.md#relational-and-numeric-model-checks) when `elinvar` is on `PATH`, aligning compared columns with matching `REFERENCES` where needed and reporting `skipped` or `not_compared` rules honestly.
+- **Mixed-version rollout and backfill models.** For optional temporal models of interleaved old and new writers, crash-idempotent backfill, and prior-release rollback readability, see [structural modeling patterns](../../../shared/diagramming.md#structural-modeling-patterns).
 
 ## HTTP and external contracts
 
