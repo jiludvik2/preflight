@@ -82,7 +82,7 @@ Field formats and rules:
 - `supersedes` and `superseded_by` name an ID, repo-relative path, or nonempty list. Use `supersession_reason` when no replacement exists. A replacement ADR requires `supersedes`; omit it for unrelated new decisions.
 - Omit inapplicable fields instead of writing nulls or placeholders. Check header fields against both tables and real acceptance evidence before finishing Draft or Revise.
 
-Run [check_artifact.py](check_artifact.py) to validate default Preflight frontmatter, ADR headings, and requirement IDs mechanically. Pass `--allow-extra-keys` when a document keeps default Preflight frontmatter alongside extra repository fields. Mechanical checks do not establish semantic validity.
+Run [check_artifact.py](check_artifact.py) to validate default Preflight frontmatter, ADR headings, and requirement IDs mechanically. Pass `--allow-extra-keys` when a document keeps default Preflight frontmatter alongside extra repository fields. Across directories or artifact bundles, run `check_artifact.py --cross-check [--repo-root <dir>]` to validate duplicate document IDs, `supersedes` and `superseded_by` symmetry and acyclicity, stale references to superseded artifacts, and requirement-to-acceptance reference coverage. Passing `--repo-root <dir>` also checks that `based_on_ref` resolves to an immutable Git commit and `contract_paths` resolve to regular files inside that repository. Mechanical checks do not establish semantic validity.
 
 ### Examples
 

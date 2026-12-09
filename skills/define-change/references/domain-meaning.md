@@ -25,7 +25,7 @@ For each consequential relationship, establish:
 
 Supplying a fact never confers ownership of a consumer's derived classification or action. Test translations with a revealing scenario; if permitted information cannot distinguish states needed for a decision, report the missing distinction and decision needed rather than leaking prohibited data or shifting ownership.
 
-During Draft and substantive Revise, include a context map ([modelling guidance](models.md#context-maps)) when material meaning boundaries, translations, or information restrictions need that view. Keep local rules in owning models, put cross-context relationships in the shared view, and hand semantic constraints to `design-solution` without choosing technical mechanisms.
+During Draft and substantive Revise, include a context map ([modelling guidance](models.md#context-maps)) when material meaning boundaries, translations, or information restrictions need that view. Keep local rules in owning models, put cross-context relationships in the shared view, and hand semantic constraints to `design-solution` without choosing technical mechanisms. For non-trivial translations or restricted fields, you can optionally check translation sufficiency with `elinvar` under [structural modeling patterns](../../../shared/diagramming.md#structural-modeling-patterns).
 
 <a id="model-boundaries"></a>
 ## Consistency boundaries

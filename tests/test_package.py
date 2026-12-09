@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 import re
 import subprocess
 import sys
@@ -139,6 +140,176 @@ class PackageTests(unittest.TestCase):
                     if path.is_file()
                 },
             )
+
+    def test_isolated_install_embeds_and_executes_deterministic_verifiers(self):
+        mermaid_doc = "\n".join(
+            [
+                "```mermaid",
+                "flowchart TD",
+                "  Start([Start]) --> Check{Valid?}",
+                "  Check -->|yes| Done[Done]",
+                "  Check -->|no| Fail[Fail]",
+                "```",
+                "",
+            ]
+        )
+        decision_table_doc = "\n".join(
+            [
+                "<!-- decision-table: hit_policy=unique; inputs=member:bool; outputs=discount -->",
+                "",
+                "| member | discount |",
+                "| --- | --- |",
+                "| true | 10 |",
+                "| false | 0 |",
+                "",
+            ]
+        )
+        requirements_doc = "\n".join(
+            [
+                "---",
+                "type: requirements",
+                "id: REQUIREMENTS-001",
+                "status: accepted",
+                "revision: 1",
+                'accepted_on: "2026-12-09"',
+                'acceptance_ref: "PR #1"',
+                "---",
+                "",
+                "# Requirements",
+                "",
+                "- REQ-001-001: Keep audit records.",
+                "",
+                "## Acceptance",
+                "",
+                "- Verify REQ-001-001 passes.",
+                "",
+            ]
+        )
+        adr_doc = "\n".join(
+            [
+                "---",
+                "type: adr",
+                "id: ADR-001",
+                "status: accepted",
+                'accepted_on: "2026-12-09"',
+                'acceptance_ref: "PR #1"',
+                "---",
+                "",
+                "# ADR-001: Audit storage",
+                "",
+                "## Context",
+                "Context.",
+                "",
+                "## Requirements",
+                "Covers REQ-001-001.",
+                "",
+                "## Alternatives",
+                "Option A.",
+                "",
+                "## Decision",
+                "Choose Option A.",
+                "",
+                "## Justification",
+                "Evidence.",
+                "",
+                "## Consequences",
+                "Tradeoffs.",
+                "",
+                "## Verification",
+                "Observed check.",
+                "",
+                "## References",
+                "- REQUIREMENTS-001",
+                "",
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "skills"
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            install = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "deploy.py"),
+                    "install",
+                    "--target",
+                    str(target),
+                    "--all",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(0, install.returncode, install.stderr)
+            self.assertEqual(set(SKILLS), {path.name for path in target.iterdir()})
+
+            docs_dir = root / "docs"
+            docs_dir.mkdir()
+            (docs_dir / "requirements-001.md").write_text(
+                requirements_doc, encoding="utf-8"
+            )
+            (docs_dir / "adr-001.md").write_text(adr_doc, encoding="utf-8")
+
+            for name in SKILLS:
+                with self.subTest(skill=name):
+                    shared_dir = target / name / "references" / "_shared"
+                    mermaid_script = shared_dir / "check_mermaid.py"
+                    table_script = shared_dir / "check_decision_table.py"
+                    artifact_script = shared_dir / "check_artifact.py"
+                    self.assertTrue(mermaid_script.is_file())
+                    self.assertTrue(table_script.is_file())
+                    self.assertTrue(artifact_script.is_file())
+
+                    mermaid_res = subprocess.run(
+                        [sys.executable, str(mermaid_script), "-", "--json"],
+                        input=mermaid_doc,
+                        capture_output=True,
+                        text=True,
+                        cwd=root,
+                        env=env,
+                    )
+                    self.assertEqual(
+                        0,
+                        mermaid_res.returncode,
+                        mermaid_res.stdout + mermaid_res.stderr,
+                    )
+                    self.assertIs(json.loads(mermaid_res.stdout)["ok"], True)
+
+                    table_res = subprocess.run(
+                        [sys.executable, str(table_script), "-", "--emit-smt2"],
+                        input=decision_table_doc,
+                        capture_output=True,
+                        text=True,
+                        cwd=root,
+                        env=env,
+                    )
+                    self.assertEqual(
+                        0, table_res.returncode, table_res.stdout + table_res.stderr
+                    )
+                    self.assertIn("(check-sat)", table_res.stdout)
+
+                    artifact_res = subprocess.run(
+                        [
+                            sys.executable,
+                            str(artifact_script),
+                            "--cross-check",
+                            "--json",
+                            str(docs_dir),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        cwd=root,
+                        env=env,
+                    )
+                    self.assertEqual(
+                        0,
+                        artifact_res.returncode,
+                        artifact_res.stdout + artifact_res.stderr,
+                    )
+                    artifact_payload = json.loads(artifact_res.stdout)
+                    self.assertIs(artifact_payload["ok"], True)
+                    self.assertEqual([], artifact_payload["cross_findings"])
 
 
 if __name__ == "__main__":

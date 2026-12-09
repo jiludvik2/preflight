@@ -140,11 +140,15 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 [design modelling](skills/design-solution/references/models.md) guidance.
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
-when useful; statecharts do not require `pstack` or TLA+/TLC. When optional CLIs you install on
-`PATH` are available, namely [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational
-and SQL schema model finder) or [`Z3`](https://github.com/Z3Prover/z3) (SMT solver for numeric
-limits and decision tables), either skill may run bounded relational, SQL schema, decision-table,
-or numeric checks per [relational and numeric model checks](shared/diagramming.md#relational-and-numeric-model-checks).
+when useful; statecharts do not require `pstack` or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
+(Python 3.10+ standard library only) checks Mermaid flowcharts, statecharts, `--parent-map`,
+`--acyclic`, and `--must-mediate`. [shared/check_decision_table.py](shared/check_decision_table.py)
+compiles Markdown decision tables to SMT-LIB2 (`--emit-smt2` requires Python 3.10+ standard library
+only; full verification requires optional `z3` on `PATH` and exits `2` `unavailable` when absent).
+When optional CLIs you install on `PATH` are available, namely [`elinvar`](https://github.com/rustborg/elinvar)
+(Alloy 6 relational and SQL schema model finder) or [`Z3`](https://github.com/Z3Prover/z3) (SMT solver
+for numeric limits and decision tables), either skill may run bounded relational, SQL schema,
+decision-table, or numeric checks per [relational and numeric model checks](shared/diagramming.md#relational-and-numeric-model-checks).
 Preflight never installs either binary automatically and falls back cleanly to Mermaid diagrams and
 manual review when absent.
 
@@ -185,9 +189,11 @@ Passing selected checks does not establish every requirement or error path.
 Use the shared [principles](shared/principles.md), [artifact conventions](shared/artifacts.md), and
 [writing guidance](shared/writing.md) to understand the expected distinctions. Follow repository
 conventions where they already govern the work. You can also run
-[shared/check_artifact.py](shared/check_artifact.py) as an optional mechanical check for default
-Preflight front matter, ADR headings, and requirement IDs. Mechanical validity never establishes
-semantic correctness.
+[shared/check_artifact.py](shared/check_artifact.py) (Python 3.10+ standard library only) as an
+optional mechanical check for default Preflight front matter, ADR headings, and requirement IDs,
+and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs, supersession
+symmetry and cycles, stale references, requirement coverage, and repository grounding. Mechanical
+validity never establishes semantic correctness.
 
 ## Check consistency across representations
 
