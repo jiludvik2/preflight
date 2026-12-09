@@ -517,17 +517,9 @@ def _strip_mermaid_line_comment(line: str) -> str:
     return line
 
 
-def _classify_mermaid_block(
-    block_index: int,
-    start_line: int,
-    raw_lines: Sequence[tuple[int, str]],
-    directives: BlockDirectives,
-) -> RawMermaidBlock:
-    """Strip leading Mermaid init/frontmatter/comments and classify diagram header."""
+def _skip_leading_frontmatter(raw_lines: Sequence[tuple[int, str]]) -> int:
     idx = 0
     n = len(raw_lines)
-    in_init = False
-
     while idx < n and not raw_lines[idx][1].strip():
         idx += 1
     if idx < n and raw_lines[idx][1].strip() == "---":
@@ -540,105 +532,95 @@ def _classify_mermaid_block(
                 f"line {fm_start_line}: unclosed YAML frontmatter in Mermaid block"
             )
         idx += 1
+    return idx
 
-    header_line_no: int | None = None
-    header_text = ""
-    body_start_idx = idx
 
+def _find_diagram_header(
+    raw_lines: Sequence[tuple[int, str]],
+    start_idx: int,
+    block_start_line: int,
+) -> tuple[int, str, int]:
+    idx = start_idx
+    n = len(raw_lines)
+    in_init = False
     while idx < n:
         line_no, raw_line = raw_lines[idx]
         stripped = raw_line.strip()
-        if in_init:
-            end_init = stripped.find("}%%")
-            if end_init != -1:
-                in_init = False
-                remainder = stripped[end_init + 3 :].strip()
-                if remainder:
-                    cleaned = _strip_mermaid_line_comment(remainder).strip()
-                    if cleaned:
-                        header_line_no = line_no
-                        header_text = cleaned
-                        body_start_idx = idx + 1
-                        break
-            idx += 1
-            continue
-        if not stripped:
-            idx += 1
-            continue
-        if stripped.startswith("%%{"):
-            end_init = stripped.find("}%%", 3)
+        if in_init or stripped.startswith("%%{"):
+            search_from = 0 if in_init else 3
+            end_init = stripped.find("}%%", search_from)
             if end_init == -1:
                 in_init = True
                 idx += 1
                 continue
-            remainder = stripped[end_init + 3 :].strip()
-            if remainder:
-                cleaned = _strip_mermaid_line_comment(remainder).strip()
-                if cleaned:
-                    header_line_no = line_no
-                    header_text = cleaned
-                    body_start_idx = idx + 1
-                    break
-            idx += 1
-            continue
-        cleaned = _strip_mermaid_line_comment(raw_line).strip()
-        if not cleaned:
-            idx += 1
-            continue
-        header_line_no = line_no
-        header_text = cleaned
-        body_start_idx = idx + 1
-        break
-
-    if header_line_no is None:
-        raise InputError(f"line {start_line}: empty Mermaid diagram block")
-
-    if _FLOWCHART_HEADER_RE.match(header_text) is not None:
-        kind: DiagramKind = "flowchart"
-        diagram_header = header_text.split()[0].rstrip(";")
-    elif _STATECHART_HEADER_RE.match(header_text) is not None:
-        kind = "statechart"
-        diagram_header = header_text.split()[0].rstrip(";")
-    else:
-        first_token = header_text.split()[0].rstrip(";")
-        if first_token.lower() in _SKIPPED_DIAGRAM_HEADERS:
-            kind = "skipped"
-            diagram_header = first_token
+            in_init = False
+            candidate = stripped[end_init + 3 :].strip()
         else:
-            raise InputError(
-                f"line {header_line_no}: unrecognized Mermaid diagram header {header_text!r}"
-            )
+            candidate = raw_line
+        cleaned = _strip_mermaid_line_comment(candidate).strip()
+        if cleaned:
+            return line_no, cleaned, idx + 1
+        idx += 1
+    raise InputError(f"line {block_start_line}: empty Mermaid diagram block")
 
+
+def _classify_header_kind(
+    header_text: str, header_line_no: int
+) -> tuple[DiagramKind, str]:
+    if _FLOWCHART_HEADER_RE.match(header_text) is not None:
+        return "flowchart", header_text.split()[0].rstrip(";")
+    if _STATECHART_HEADER_RE.match(header_text) is not None:
+        return "statechart", header_text.split()[0].rstrip(";")
+    first_token = header_text.split()[0].rstrip(";")
+    if first_token.lower() in _SKIPPED_DIAGRAM_HEADERS:
+        return "skipped", first_token
+    raise InputError(
+        f"line {header_line_no}: unrecognized Mermaid diagram header {header_text!r}"
+    )
+
+
+def _strip_body_init_directives(
+    body_slice: Sequence[tuple[int, str]],
+) -> tuple[tuple[int, str], ...]:
     body_lines: list[tuple[int, str]] = []
     in_body_init = False
-    for line_no, raw_line in raw_lines[body_start_idx:]:
+    for line_no, raw_line in body_slice:
         stripped = raw_line.strip()
-        if in_body_init:
-            end_init = stripped.find("}%%")
-            if end_init != -1:
-                in_body_init = False
-                remainder = stripped[end_init + 3 :].strip()
-                if remainder:
-                    body_lines.append((line_no, remainder))
-            continue
-        if stripped.startswith("%%{"):
-            end_init = stripped.find("}%%", 3)
+        if in_body_init or stripped.startswith("%%{"):
+            search_from = 0 if in_body_init else 3
+            end_init = stripped.find("}%%", search_from)
             if end_init == -1:
                 in_body_init = True
                 continue
+            in_body_init = False
             remainder = stripped[end_init + 3 :].strip()
             if remainder:
                 body_lines.append((line_no, remainder))
             continue
         body_lines.append((line_no, raw_line))
+    return tuple(body_lines)
 
+
+def _classify_mermaid_block(
+    block_index: int,
+    start_line: int,
+    raw_lines: Sequence[tuple[int, str]],
+    directives: BlockDirectives,
+) -> RawMermaidBlock:
+    """Strip leading Mermaid init/frontmatter/comments and classify diagram header."""
+    after_fm_idx = _skip_leading_frontmatter(raw_lines)
+    header_line_no, header_text, body_start_idx = _find_diagram_header(
+        raw_lines, after_fm_idx, start_line
+    )
+    kind, diagram_header = _classify_header_kind(header_text, header_line_no)
+    body_lines = _strip_body_init_directives(raw_lines[body_start_idx:])
     return RawMermaidBlock(
         block_index=block_index,
         start_line=start_line,
         header_line=header_line_no,
         diagram_header=diagram_header,
         kind=kind,
-        body_lines=tuple(body_lines),
+        body_lines=body_lines,
         directives=directives,
     )
 
@@ -705,6 +687,34 @@ def _is_known_mermaid_header(header_text: str) -> bool:
     return first_token in _SKIPPED_DIAGRAM_HEADERS
 
 
+def _consume_directive_comment(
+    lines: Sequence[str], start_idx: int, pending: _PendingDirectives
+) -> tuple[int, _PendingDirectives]:
+    comment_start_line = start_idx + 1
+    first_stripped = lines[start_idx].strip()
+    chunks = [first_stripped]
+    end_pos = first_stripped.find("-->", 4)
+    idx = start_idx
+    while end_pos == -1:
+        idx += 1
+        if idx >= len(lines):
+            joined = "\n".join(chunks).strip()
+            if (
+                _PARENT_MAP_COMMENT_RE.match(joined) is not None
+                or _CHECK_COMMENT_RE.match(joined) is not None
+            ):
+                raise InputError(
+                    f"line {comment_start_line}: unclosed Mermaid directive comment"
+                )
+            return idx + 1, _PendingDirectives()
+        next_line = lines[idx]
+        chunks.append(next_line)
+        end_pos = next_line.find("-->")
+    full_comment = "\n".join(chunks)
+    recognized = _apply_directive_comment(pending, full_comment, comment_start_line)
+    return idx + 1, (pending if recognized else _PendingDirectives())
+
+
 def _extract_raw_mmd_block(text: str) -> list[RawMermaidBlock]:
     """Parse a raw `.mmd` input as block 0, preserving leading directives and comments."""
     lines = text.splitlines()
@@ -719,34 +729,7 @@ def _extract_raw_mmd_block(text: str) -> list[RawMermaidBlock]:
         line_no = idx + 1
         stripped = line.strip()
         if not seen_non_header and stripped.startswith("<!--"):
-            comment_start_line = line_no
-            chunks = [stripped]
-            end_pos = stripped.find("-->", 4)
-            while end_pos == -1:
-                idx += 1
-                if idx >= n:
-                    joined = "\n".join(chunks).strip()
-                    if (
-                        _PARENT_MAP_COMMENT_RE.match(joined) is not None
-                        or _CHECK_COMMENT_RE.match(joined) is not None
-                    ):
-                        raise InputError(
-                            f"line {comment_start_line}: unclosed Mermaid directive comment"
-                        )
-                    break
-                next_line = lines[idx]
-                chunks.append(next_line)
-                end_pos = next_line.find("-->")
-                if end_pos != -1:
-                    break
-            full_comment = "\n".join(chunks)
-            if "-->" in full_comment:
-                recognized = _apply_directive_comment(
-                    pending, full_comment, comment_start_line
-                )
-                if not recognized:
-                    pending = _PendingDirectives()
-            idx += 1
+            idx, pending = _consume_directive_comment(lines, idx, pending)
             continue
 
         if stripped and not stripped.startswith("%%"):
@@ -760,12 +743,27 @@ def _extract_raw_mmd_block(text: str) -> list[RawMermaidBlock]:
     return [_classify_mermaid_block(0, 1, remaining, pending.freeze())]
 
 
-def extract_blocks(text: str, *, source: str) -> list[RawMermaidBlock]:
-    """Extract Mermaid blocks and inline directives from Markdown or raw `.mmd` text."""
-    is_mmd_ext = source != "-" and Path(source).suffix.lower() in {".mmd", ".mermaid"}
-    if is_mmd_ext:
-        return _extract_raw_mmd_block(text)
+def _is_fence_close(line: str, fence_char: str, fence_len: int) -> bool:
+    close_match = _FENCE_CLOSE_RE.match(line)
+    return (
+        close_match is not None
+        and close_match.group(1)[0] == fence_char
+        and len(close_match.group(1)) >= fence_len
+    )
 
+
+def _parse_fence_open(line: str) -> tuple[str, int, bool] | None:
+    open_match = _FENCE_OPEN_RE.match(line)
+    if open_match is None:
+        return None
+    run, rest = open_match.groups()
+    if run[0] == "`" and "`" in rest:
+        return None
+    info_tokens = rest.strip().lower().split()
+    return run[0], len(run), bool(info_tokens and info_tokens[0] == "mermaid")
+
+
+def _extract_markdown_blocks(text: str) -> list[RawMermaidBlock]:
     lines = text.splitlines()
     n = len(lines)
     blocks: list[RawMermaidBlock] = []
@@ -783,12 +781,7 @@ def extract_blocks(text: str, *, source: str) -> list[RawMermaidBlock]:
         line_no = idx + 1
 
         if fence_char is not None:
-            close_match = _FENCE_CLOSE_RE.match(line)
-            if (
-                close_match is not None
-                and close_match.group(1)[0] == fence_char
-                and len(close_match.group(1)) >= fence_len
-            ):
+            if _is_fence_close(line, fence_char, fence_len):
                 if in_mermaid_fence:
                     blocks.append(
                         _classify_mermaid_block(
@@ -808,22 +801,16 @@ def extract_blocks(text: str, *, source: str) -> list[RawMermaidBlock]:
             idx += 1
             continue
 
-        open_match = _FENCE_OPEN_RE.match(line)
-        if open_match is not None:
-            run, rest = open_match.groups()
-            if not (run[0] == "`" and "`" in rest):
-                fence_char = run[0]
-                fence_len = len(run)
-                info_tokens = rest.strip().lower().split()
-                if info_tokens and info_tokens[0] == "mermaid":
-                    in_mermaid_fence = True
-                    mermaid_start_line = line_no
-                    mermaid_lines = []
-                else:
-                    in_mermaid_fence = False
-                    pending = _PendingDirectives()
-                idx += 1
-                continue
+        opened = _parse_fence_open(line)
+        if opened is not None:
+            fence_char, fence_len, in_mermaid_fence = opened
+            if in_mermaid_fence:
+                mermaid_start_line = line_no
+                mermaid_lines = []
+            else:
+                pending = _PendingDirectives()
+            idx += 1
+            continue
 
         stripped = line.strip()
         if not stripped:
@@ -831,36 +818,7 @@ def extract_blocks(text: str, *, source: str) -> list[RawMermaidBlock]:
             continue
 
         if stripped.startswith("<!--"):
-            comment_start_line = line_no
-            chunks = [stripped]
-            end_pos = stripped.find("-->", 4)
-            while end_pos == -1:
-                idx += 1
-                if idx >= n:
-                    joined = "\n".join(chunks).strip()
-                    if (
-                        _PARENT_MAP_COMMENT_RE.match(joined) is not None
-                        or _CHECK_COMMENT_RE.match(joined) is not None
-                    ):
-                        raise InputError(
-                            f"line {comment_start_line}: unclosed Mermaid directive comment"
-                        )
-                    break
-                next_line = lines[idx]
-                chunks.append(next_line)
-                end_pos = next_line.find("-->")
-                if end_pos != -1:
-                    break
-            full_comment = "\n".join(chunks)
-            if "-->" in full_comment:
-                recognized = _apply_directive_comment(
-                    pending, full_comment, comment_start_line
-                )
-                if not recognized:
-                    pending = _PendingDirectives()
-            else:
-                pending = _PendingDirectives()
-            idx += 1
+            idx, pending = _consume_directive_comment(lines, idx, pending)
             continue
 
         pending = _PendingDirectives()
@@ -870,10 +828,86 @@ def extract_blocks(text: str, *, source: str) -> list[RawMermaidBlock]:
         kind_desc = "mermaid" if in_mermaid_fence else "code"
         raise InputError(f"unclosed {kind_desc} code fence")
 
+    return blocks
+
+
+def extract_blocks(text: str, *, source: str) -> list[RawMermaidBlock]:
+    """Extract Mermaid blocks and inline directives from Markdown or raw `.mmd` text."""
+    is_mmd_ext = source != "-" and Path(source).suffix.lower() in {".mmd", ".mermaid"}
+    if is_mmd_ext:
+        return _extract_raw_mmd_block(text)
+
+    blocks = _extract_markdown_blocks(text)
     if not blocks and source == "-" and _looks_like_raw_mermaid_stdin(text):
         return _extract_raw_mmd_block(text)
 
     return blocks
+
+
+@dataclass
+class _DelimScanState:
+    """Tracks quote, escape, and bracket depth while scanning Mermaid statements."""
+
+    in_quote: bool = False
+    escaped: bool = False
+    round_d: int = 0
+    square_d: int = 0
+    curly_d: int = 0
+
+    def at_top_level(self) -> bool:
+        return (
+            not self.in_quote
+            and not self.escaped
+            and self.round_d == 0
+            and self.square_d == 0
+            and self.curly_d == 0
+        )
+
+    def advance(self, ch: str) -> None:
+        if self.escaped:
+            self.escaped = False
+            return
+        if ch == "\\" and self.in_quote:
+            self.escaped = True
+            return
+        if ch == '"':
+            self.in_quote = not self.in_quote
+            return
+        if not self.in_quote:
+            self._update_depth(ch)
+
+    def _update_depth(self, ch: str) -> None:
+        if ch == "(":
+            self.round_d += 1
+        elif ch == ")" and self.round_d > 0:
+            self.round_d -= 1
+        elif ch == "[":
+            self.square_d += 1
+        elif ch == "]" and self.square_d > 0:
+            self.square_d -= 1
+        elif ch == "{":
+            self.curly_d += 1
+        elif ch == "}" and self.curly_d > 0:
+            self.curly_d -= 1
+
+
+def _split_line_semicolons(cleaned: str) -> list[str]:
+    result: list[str] = []
+    buf: list[str] = []
+    state = _DelimScanState()
+    for ch in cleaned:
+        if ch == ";" and state.at_top_level():
+            stmt = "".join(buf).strip()
+            if stmt:
+                result.append(stmt)
+            buf = []
+            continue
+        buf.append(ch)
+        state.advance(ch)
+    stmt = "".join(buf).strip()
+    if stmt:
+        result.append(stmt)
+    return result
 
 
 def _split_flowchart_statements(
@@ -885,47 +919,7 @@ def _split_flowchart_statements(
         cleaned = _strip_mermaid_line_comment(raw_line).strip()
         if not cleaned:
             continue
-        buf: list[str] = []
-        in_quote = False
-        escaped = False
-        round_d = 0
-        square_d = 0
-        curly_d = 0
-        for ch in cleaned:
-            if escaped:
-                escaped = False
-                buf.append(ch)
-                continue
-            if ch == "\\" and in_quote:
-                escaped = True
-                buf.append(ch)
-                continue
-            if ch == '"':
-                in_quote = not in_quote
-                buf.append(ch)
-                continue
-            if not in_quote:
-                if ch == "(":
-                    round_d += 1
-                elif ch == ")" and round_d > 0:
-                    round_d -= 1
-                elif ch == "[":
-                    square_d += 1
-                elif ch == "]" and square_d > 0:
-                    square_d -= 1
-                elif ch == "{":
-                    curly_d += 1
-                elif ch == "}" and curly_d > 0:
-                    curly_d -= 1
-                elif ch == ";" and round_d == 0 and square_d == 0 and curly_d == 0:
-                    stmt = "".join(buf).strip()
-                    if stmt:
-                        statements.append((line_no, stmt))
-                    buf = []
-                    continue
-            buf.append(ch)
-        stmt = "".join(buf).strip()
-        if stmt:
+        for stmt in _split_line_semicolons(cleaned):
             statements.append((line_no, stmt))
     return statements
 
@@ -934,54 +928,47 @@ def _is_bidirectional_op(operator: str) -> bool:
     return operator.startswith("<") and operator.endswith(">")
 
 
-def _try_consume_edge_operator(stmt: str, idx: int) -> tuple[str, str, int] | None:
-    """Attempt to match a Mermaid flowchart edge operator (with optional label) at idx."""
-    slice_s = stmt[idx:]
-    simple_match = _EDGE_SIMPLE_RE.match(slice_s)
-    if simple_match is not None:
-        op = simple_match.group(0)
-        end = idx + len(op)
-        # Guard `o`/`x` link ends so node IDs like `Foo-->Bar` or `A---orange` do not misfire.
-        if (
-            op[0] in ("o", "x")
-            and idx > 0
-            and (stmt[idx - 1].isalnum() or stmt[idx - 1] == "_")
-        ):
-            return None
-        if (
-            op[-1] in ("o", "x")
-            and end < len(stmt)
-            and (stmt[end].isalnum() or stmt[end] == "_")
-        ):
-            return None
-        if (
-            op[0] in ("o", "x")
-            and op[-1] == "-"
-            and end < len(stmt)
-            and stmt[end] == ">"
-        ):
-            return None
-        ws_end = end
-        while ws_end < len(stmt) and stmt[ws_end] in (" ", "\t"):
-            ws_end += 1
-        if ws_end < len(stmt) and stmt[ws_end] == "|":
-            close_pipe = stmt.find("|", ws_end + 1)
-            if close_pipe != -1:
-                label = stmt[ws_end + 1 : close_pipe].strip()
-                return op, label, close_pipe + 1
-        return op, "", end
+def _try_consume_simple_edge(stmt: str, idx: int) -> tuple[str, str, int] | None:
+    simple_match = _EDGE_SIMPLE_RE.match(stmt[idx:])
+    if simple_match is None:
+        return None
+    op = simple_match.group(0)
+    end = idx + len(op)
+    # Guard `o`/`x` link ends so node IDs like `Foo-->Bar` or `A---orange` do not misfire.
+    if (
+        op[0] in ("o", "x")
+        and idx > 0
+        and (stmt[idx - 1].isalnum() or stmt[idx - 1] == "_")
+    ):
+        return None
+    if (
+        op[-1] in ("o", "x")
+        and end < len(stmt)
+        and (stmt[end].isalnum() or stmt[end] == "_")
+    ):
+        return None
+    if op[0] in ("o", "x") and op[-1] == "-" and end < len(stmt) and stmt[end] == ">":
+        return None
+    ws_end = end
+    while ws_end < len(stmt) and stmt[ws_end] in (" ", "\t"):
+        ws_end += 1
+    if ws_end < len(stmt) and stmt[ws_end] == "|":
+        close_pipe = stmt.find("|", ws_end + 1)
+        if close_pipe != -1:
+            label = stmt[ws_end + 1 : close_pipe].strip()
+            return op, label, close_pipe + 1
+    return op, "", end
 
-    text_open = _EDGE_TEXT_OPEN_RE.match(slice_s)
+
+def _try_consume_text_edge(stmt: str, idx: int) -> tuple[str, str, int] | None:
+    text_open = _EDGE_TEXT_OPEN_RE.match(stmt[idx:])
     if text_open is None:
         return None
-
     prefix = text_open.group(1)
-    if prefix == "--":
-        close_candidates = ("-->", "---")
-    elif prefix == "-.":
-        close_candidates = (".->", ".-")
-    else:
-        close_candidates = ("==>", "===")
+    close_candidates = {
+        "--": ("-->", "---"),
+        "-.": (".->", ".-"),
+    }.get(prefix, ("==>", "==="))
 
     scan = idx + len(prefix)
     in_quote = False
@@ -1005,10 +992,17 @@ def _try_consume_edge_operator(stmt: str, idx: int) -> tuple[str, str, int] | No
                 if stmt.startswith(closing, scan):
                     raw_label = stmt[idx + len(prefix) : scan].strip()
                     label = _unquote_label(raw_label)
-                    op = prefix + closing
-                    return op, label, scan + len(closing)
+                    return prefix + closing, label, scan + len(closing)
         scan += 1
     return None
+
+
+def _try_consume_edge_operator(stmt: str, idx: int) -> tuple[str, str, int] | None:
+    """Attempt to match a Mermaid flowchart edge operator (with optional label) at idx."""
+    simple_hit = _try_consume_simple_edge(stmt, idx)
+    if simple_hit is not None:
+        return simple_hit
+    return _try_consume_text_edge(stmt, idx)
 
 
 def _split_edge_chain(
@@ -1018,59 +1012,28 @@ def _split_edge_chain(
     groups: list[str] = []
     edges: list[tuple[str, str, bool]] = []
     buf: list[str] = []
-    in_quote = False
-    escaped = False
-    round_d = 0
-    square_d = 0
-    curly_d = 0
+    state = _DelimScanState()
     idx = 0
 
     while idx < len(stmt):
         ch = stmt[idx]
-        if escaped:
-            escaped = False
-            buf.append(ch)
-            idx += 1
-            continue
-        if ch == "\\" and in_quote:
-            escaped = True
-            buf.append(ch)
-            idx += 1
-            continue
-        if ch == '"':
-            in_quote = not in_quote
-            buf.append(ch)
-            idx += 1
-            continue
-        if not in_quote:
-            if ch == "(":
-                round_d += 1
-            elif ch == ")" and round_d > 0:
-                round_d -= 1
-            elif ch == "[":
-                square_d += 1
-            elif ch == "]" and square_d > 0:
-                square_d -= 1
-            elif ch == "{":
-                curly_d += 1
-            elif ch == "}" and curly_d > 0:
-                curly_d -= 1
-            elif round_d == 0 and square_d == 0 and curly_d == 0:
-                edge_hit = _try_consume_edge_operator(stmt, idx)
-                if edge_hit is not None:
-                    op, label, next_idx = edge_hit
-                    left = "".join(buf).strip()
-                    if left:
-                        groups.append(left)
-                    elif groups or not edges:
-                        raise InputError(
-                            f"missing source node before edge operator {op!r} in {stmt!r}"
-                        )
-                    buf = []
-                    edges.append((op, label, _is_bidirectional_op(op)))
-                    idx = next_idx
-                    continue
+        if state.at_top_level():
+            edge_hit = _try_consume_edge_operator(stmt, idx)
+            if edge_hit is not None:
+                op, label, next_idx = edge_hit
+                left = "".join(buf).strip()
+                if left:
+                    groups.append(left)
+                elif groups or not edges:
+                    raise InputError(
+                        f"missing source node before edge operator {op!r} in {stmt!r}"
+                    )
+                buf = []
+                edges.append((op, label, _is_bidirectional_op(op)))
+                idx = next_idx
+                continue
         buf.append(ch)
+        state.advance(ch)
         idx += 1
 
     tail = "".join(buf).strip()
@@ -1085,45 +1048,17 @@ def _split_ampersand_endpoints(group: str) -> list[str]:
     """Split a node endpoint group on top-level `&` outside brackets and quotes."""
     parts: list[str] = []
     buf: list[str] = []
-    in_quote = False
-    escaped = False
-    round_d = 0
-    square_d = 0
-    curly_d = 0
+    state = _DelimScanState()
     for ch in group:
-        if escaped:
-            escaped = False
-            buf.append(ch)
+        if ch == "&" and state.at_top_level():
+            part = "".join(buf).strip()
+            if not part:
+                raise InputError(f"empty endpoint around '&' in {group!r}")
+            parts.append(part)
+            buf = []
             continue
-        if ch == "\\" and in_quote:
-            escaped = True
-            buf.append(ch)
-            continue
-        if ch == '"':
-            in_quote = not in_quote
-            buf.append(ch)
-            continue
-        if not in_quote:
-            if ch == "(":
-                round_d += 1
-            elif ch == ")" and round_d > 0:
-                round_d -= 1
-            elif ch == "[":
-                square_d += 1
-            elif ch == "]" and square_d > 0:
-                square_d -= 1
-            elif ch == "{":
-                curly_d += 1
-            elif ch == "}" and curly_d > 0:
-                curly_d -= 1
-            elif ch == "&" and round_d == 0 and square_d == 0 and curly_d == 0:
-                part = "".join(buf).strip()
-                if not part:
-                    raise InputError(f"empty endpoint around '&' in {group!r}")
-                parts.append(part)
-                buf = []
-                continue
         buf.append(ch)
+        state.advance(ch)
     part = "".join(buf).strip()
     if not part:
         raise InputError(f"empty endpoint around '&' in {group!r}")
@@ -1256,6 +1191,66 @@ def _upsert_flow_node(
         )
 
 
+def _register_subgraph_id(rest: str, subgraph_ids: set[str]) -> None:
+    if not rest:
+        return
+    bracket_idx = rest.find("[")
+    candidate = rest[:bracket_idx].strip() if bracket_idx != -1 else rest
+    if _NODE_ID_RE.fullmatch(candidate) is not None:
+        subgraph_ids.add(candidate)
+
+
+def _upsert_endpoint_group(
+    nodes: dict[str, FlowNode],
+    group: str,
+    line_no: int,
+    *,
+    skip_ids: set[str] | None = None,
+) -> list[str]:
+    ids: list[str] = []
+    for endpoint in _split_ampersand_endpoints(group):
+        node_id, label, shape = _parse_node_expr(endpoint, line_no)
+        if skip_ids is not None and node_id in skip_ids and shape is None and not label:
+            continue
+        _upsert_flow_node(nodes, node_id, label, shape, line_no)
+        ids.append(node_id)
+    return ids
+
+
+def _append_chain_edges(
+    edges: list[FlowEdge],
+    parsed_groups: Sequence[Sequence[str]],
+    chain_ops: Sequence[tuple[str, str, bool]],
+    line_no: int,
+) -> None:
+    for idx, (op, label, bidirectional) in enumerate(chain_ops):
+        srcs = parsed_groups[idx]
+        dsts = parsed_groups[idx + 1]
+        for src in srcs:
+            for dst in dsts:
+                edges.append(
+                    FlowEdge(
+                        source=src,
+                        target=dst,
+                        label=label,
+                        operator=op,
+                        bidirectional=bidirectional,
+                        line=line_no,
+                    )
+                )
+                if bidirectional:
+                    edges.append(
+                        FlowEdge(
+                            source=dst,
+                            target=src,
+                            label=label,
+                            operator=op,
+                            bidirectional=True,
+                            line=line_no,
+                        )
+                    )
+
+
 def parse_flowchart(block: RawMermaidBlock) -> FlowchartGraph:
     """Parse a Mermaid flowchart/graph block into nodes and directed edges."""
     if block.kind != "flowchart":
@@ -1277,12 +1272,7 @@ def parse_flowchart(block: RawMermaidBlock) -> FlowchartGraph:
         sub_match = _FLOW_SUBGRAPH_RE.match(stmt)
         if sub_match is not None:
             subgraph_depth += 1
-            rest = (sub_match.group(1) or "").strip()
-            if rest:
-                bracket_idx = rest.find("[")
-                candidate = rest[:bracket_idx].strip() if bracket_idx != -1 else rest
-                if _NODE_ID_RE.fullmatch(candidate) is not None:
-                    subgraph_ids.add(candidate)
+            _register_subgraph_id((sub_match.group(1) or "").strip(), subgraph_ids)
             continue
 
         if (
@@ -1294,48 +1284,13 @@ def parse_flowchart(block: RawMermaidBlock) -> FlowchartGraph:
 
         groups, chain_ops = _split_edge_chain(stmt)
         if not chain_ops:
-            for endpoint in _split_ampersand_endpoints(groups[0]):
-                node_id, label, shape = _parse_node_expr(endpoint, line_no)
-                if node_id in subgraph_ids and shape is None and not label:
-                    continue
-                _upsert_flow_node(nodes, node_id, label, shape, line_no)
+            _upsert_endpoint_group(nodes, groups[0], line_no, skip_ids=subgraph_ids)
             continue
 
-        parsed_groups: list[list[str]] = []
-        for group in groups:
-            ids: list[str] = []
-            for endpoint in _split_ampersand_endpoints(group):
-                node_id, label, shape = _parse_node_expr(endpoint, line_no)
-                _upsert_flow_node(nodes, node_id, label, shape, line_no)
-                ids.append(node_id)
-            parsed_groups.append(ids)
-
-        for idx, (op, label, bidirectional) in enumerate(chain_ops):
-            srcs = parsed_groups[idx]
-            dsts = parsed_groups[idx + 1]
-            for src in srcs:
-                for dst in dsts:
-                    edges.append(
-                        FlowEdge(
-                            source=src,
-                            target=dst,
-                            label=label,
-                            operator=op,
-                            bidirectional=bidirectional,
-                            line=line_no,
-                        )
-                    )
-                    if bidirectional:
-                        edges.append(
-                            FlowEdge(
-                                source=dst,
-                                target=src,
-                                label=label,
-                                operator=op,
-                                bidirectional=True,
-                                line=line_no,
-                            )
-                        )
+        parsed_groups = [
+            _upsert_endpoint_group(nodes, group, line_no) for group in groups
+        ]
+        _append_chain_edges(edges, parsed_groups, chain_ops, line_no)
 
     return FlowchartGraph(
         block_index=block.block_index,
@@ -1502,37 +1457,36 @@ def _nearest_common_ancestors(
     return nearest
 
 
-def lint_flowchart(graph: FlowchartGraph) -> list[MermaidFinding]:
-    """Run structural checks on one parsed Mermaid flowchart."""
+def _check_isolated_nodes(
+    graph: FlowchartGraph,
+    node_ids: Sequence[str],
+    in_deg: dict[str, int],
+    out_deg: dict[str, int],
+) -> list[MermaidFinding]:
+    if len(graph.edges) < 1 and len(node_ids) < 2:
+        return []
     findings: list[MermaidFinding] = []
-    node_ids = list(graph.nodes.keys())
-    adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
-    rev_adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
-    outgoing_edges: dict[str, list[FlowEdge]] = {nid: [] for nid in node_ids}
-    in_deg: dict[str, int] = {nid: 0 for nid in node_ids}
-    out_deg: dict[str, int] = {nid: 0 for nid in node_ids}
-
-    for edge in graph.edges:
-        adj[edge.source].append(edge.target)
-        rev_adj[edge.target].append(edge.source)
-        outgoing_edges[edge.source].append(edge)
-        out_deg[edge.source] += 1
-        in_deg[edge.target] += 1
-
-    if len(graph.edges) >= 1 or len(node_ids) >= 2:
-        for nid in node_ids:
-            if in_deg[nid] == 0 and out_deg[nid] == 0:
-                node = graph.nodes[nid]
-                findings.append(
-                    MermaidFinding(
-                        block_index=graph.block_index,
-                        line=node.line,
-                        code="isolated_node",
-                        message=f"isolated node '{nid}' has no incoming or outgoing edges",
-                        witness={"node": nid},
-                    )
+    for nid in node_ids:
+        if in_deg[nid] == 0 and out_deg[nid] == 0:
+            node = graph.nodes[nid]
+            findings.append(
+                MermaidFinding(
+                    block_index=graph.block_index,
+                    line=node.line,
+                    code="isolated_node",
+                    message=f"isolated node '{nid}' has no incoming or outgoing edges",
+                    witness={"node": nid},
                 )
+            )
+    return findings
 
+
+def _check_flowchart_diamonds(
+    graph: FlowchartGraph,
+    node_ids: Sequence[str],
+    outgoing_edges: dict[str, list[FlowEdge]],
+) -> list[MermaidFinding]:
+    findings: list[MermaidFinding] = []
     for nid in node_ids:
         node = graph.nodes[nid]
         if node.shape != "diamond":
@@ -1565,12 +1519,20 @@ def lint_flowchart(graph: FlowchartGraph) -> list[MermaidFinding]:
                         witness={"source": edge.source, "target": edge.target},
                     )
                 )
+    return findings
 
+
+def _check_flowchart_cycles(
+    graph: FlowchartGraph,
+    node_ids: Sequence[str],
+    adj: dict[str, list[str]],
+    in_deg: dict[str, int],
+    out_deg: dict[str, int],
+) -> list[MermaidFinding]:
     entry_nodes = [nid for nid in node_ids if in_deg[nid] == 0 and out_deg[nid] > 0]
-    reachable_from_entries: set[str] = set()
+    reachable_from_entries: set[str] = set(entry_nodes)
     if entry_nodes:
         queue: deque[str] = deque(entry_nodes)
-        reachable_from_entries.update(entry_nodes)
         while queue:
             curr = queue.popleft()
             for nxt in adj[curr]:
@@ -1578,8 +1540,8 @@ def lint_flowchart(graph: FlowchartGraph) -> list[MermaidFinding]:
                     reachable_from_entries.add(nxt)
                     queue.append(nxt)
 
-    sccs = _tarjan_scc(node_ids, adj)
-    for comp in sccs:
+    findings: list[MermaidFinding] = []
+    for comp in _tarjan_scc(node_ids, adj):
         comp_set = set(comp)
         is_cyclic = len(comp) > 1 or (comp[0] in adj[comp[0]])
         if not is_cyclic:
@@ -1617,7 +1579,61 @@ def lint_flowchart(graph: FlowchartGraph) -> list[MermaidFinding]:
                     witness={"nodes": list(comp), "path": cycle_path},
                 )
             )
+    return findings
 
+
+def _find_xor_findings_for_join(
+    graph: FlowchartGraph,
+    join_node: FlowNode,
+    preds: Sequence[str],
+    adj: dict[str, list[str]],
+    rev_adj: dict[str, list[str]],
+) -> list[MermaidFinding]:
+    nid = join_node.node_id
+    branch_ancestors = [
+        _backward_ancestors_without_forks(pred, nid, graph.nodes, rev_adj)
+        for pred in preds
+    ]
+    findings: list[MermaidFinding] = []
+    reported_splits: set[str] = set()
+    for i in range(len(branch_ancestors)):
+        for j in range(i + 1, len(branch_ancestors)):
+            common = branch_ancestors[i] & branch_ancestors[j]
+            if not common:
+                continue
+            for split_id in _nearest_common_ancestors(common, adj):
+                if (
+                    split_id in reported_splits
+                    or graph.nodes[split_id].shape != "diamond"
+                ):
+                    continue
+                reported_splits.add(split_id)
+                findings.append(
+                    MermaidFinding(
+                        block_index=graph.block_index,
+                        line=join_node.shape_line,
+                        code="xor_to_and_join",
+                        message=(
+                            f"AND-join node '{nid}' merges branches from "
+                            f"XOR diamond '{split_id}' without an intervening fork"
+                        ),
+                        witness={
+                            "join_node": nid,
+                            "split_node": split_id,
+                            "branches": [preds[i], preds[j]],
+                        },
+                    )
+                )
+    return findings
+
+
+def _check_xor_to_and_joins(
+    graph: FlowchartGraph,
+    node_ids: Sequence[str],
+    adj: dict[str, list[str]],
+    rev_adj: dict[str, list[str]],
+) -> list[MermaidFinding]:
+    findings: list[MermaidFinding] = []
     for nid in node_ids:
         node = graph.nodes[nid]
         if node.shape != "join_all":
@@ -1625,38 +1641,31 @@ def lint_flowchart(graph: FlowchartGraph) -> list[MermaidFinding]:
         preds = [edge.source for edge in graph.edges if edge.target == nid]
         if len(preds) < 2:
             continue
-        branch_ancestors = [
-            _backward_ancestors_without_forks(pred, nid, graph.nodes, rev_adj)
-            for pred in preds
-        ]
-        reported_splits: set[str] = set()
-        for i in range(len(branch_ancestors)):
-            for j in range(i + 1, len(branch_ancestors)):
-                common = branch_ancestors[i] & branch_ancestors[j]
-                if not common:
-                    continue
-                for split_id in _nearest_common_ancestors(common, adj):
-                    if split_id in reported_splits:
-                        continue
-                    if graph.nodes[split_id].shape == "diamond":
-                        reported_splits.add(split_id)
-                        findings.append(
-                            MermaidFinding(
-                                block_index=graph.block_index,
-                                line=node.shape_line,
-                                code="xor_to_and_join",
-                                message=(
-                                    f"AND-join node '{nid}' merges branches from "
-                                    f"XOR diamond '{split_id}' without an intervening fork"
-                                ),
-                                witness={
-                                    "join_node": nid,
-                                    "split_node": split_id,
-                                    "branches": [preds[i], preds[j]],
-                                },
-                            )
-                        )
+        findings.extend(_find_xor_findings_for_join(graph, node, preds, adj, rev_adj))
+    return findings
 
+
+def lint_flowchart(graph: FlowchartGraph) -> list[MermaidFinding]:
+    """Run structural checks on one parsed Mermaid flowchart."""
+    node_ids = list(graph.nodes.keys())
+    adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
+    rev_adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
+    outgoing_edges: dict[str, list[FlowEdge]] = {nid: [] for nid in node_ids}
+    in_deg: dict[str, int] = {nid: 0 for nid in node_ids}
+    out_deg: dict[str, int] = {nid: 0 for nid in node_ids}
+
+    for edge in graph.edges:
+        adj[edge.source].append(edge.target)
+        rev_adj[edge.target].append(edge.source)
+        outgoing_edges[edge.source].append(edge)
+        out_deg[edge.source] += 1
+        in_deg[edge.target] += 1
+
+    findings: list[MermaidFinding] = []
+    findings.extend(_check_isolated_nodes(graph, node_ids, in_deg, out_deg))
+    findings.extend(_check_flowchart_diamonds(graph, node_ids, outgoing_edges))
+    findings.extend(_check_flowchart_cycles(graph, node_ids, adj, in_deg, out_deg))
+    findings.extend(_check_xor_to_and_joins(graph, node_ids, adj, rev_adj))
     return findings
 
 
@@ -1734,6 +1743,142 @@ def _expand_statechart_braces(cleaned: str) -> list[str]:
     return [cleaned]
 
 
+@dataclass
+class _MutableStateRegion:
+    """Mutable builder for a single statechart region during parsing."""
+
+    region_id: str
+    owner_state: str | None
+    states: dict[str, StateNode] = field(default_factory=dict)
+    transitions: list[StateTransition] = field(default_factory=list)
+    child_region_ids: list[str] = field(default_factory=list)
+
+
+def _open_composite_region(
+    state_id: str,
+    curr_region: _MutableStateRegion,
+    regions: dict[str, _MutableStateRegion],
+    region_stack: list[str],
+    composite_frame_stack: list[tuple[str, int]],
+) -> None:
+    child_id = state_id
+    suffix = 2
+    while child_id in regions:
+        child_id = f"{state_id}#{suffix}"
+        suffix += 1
+    regions[child_id] = _MutableStateRegion(region_id=child_id, owner_state=state_id)
+    curr_region.child_region_ids.append(child_id)
+    region_stack.append(child_id)
+    composite_frame_stack.append((state_id, 1))
+
+
+def _open_concurrent_region(
+    line_no: int,
+    regions: dict[str, _MutableStateRegion],
+    region_stack: list[str],
+    composite_frame_stack: list[tuple[str, int]],
+) -> None:
+    if not composite_frame_stack:
+        raise InputError(
+            f"line {line_no}: concurrent separator '--' outside composite state"
+        )
+    owner_state, count = composite_frame_stack[-1]
+    next_count = count + 1
+    composite_frame_stack[-1] = (owner_state, next_count)
+    new_region_id = f"{owner_state}#{next_count}"
+    while new_region_id in regions:
+        next_count += 1
+        new_region_id = f"{owner_state}#{next_count}"
+    regions[new_region_id] = _MutableStateRegion(
+        region_id=new_region_id, owner_state=owner_state
+    )
+    parent_region_id = region_stack[-2]
+    regions[parent_region_id].child_region_ids.append(new_region_id)
+    region_stack[-1] = new_region_id
+
+
+def _process_statechart_token(
+    cleaned: str,
+    line_no: int,
+    regions: dict[str, _MutableStateRegion],
+    region_stack: list[str],
+    composite_frame_stack: list[tuple[str, int]],
+) -> None:
+    if cleaned == "--":
+        _open_concurrent_region(line_no, regions, region_stack, composite_frame_stack)
+        return
+    if cleaned == "}":
+        if len(region_stack) <= 1:
+            raise InputError(f"line {line_no}: unexpected '}}' outside composite state")
+        region_stack.pop()
+        composite_frame_stack.pop()
+        return
+
+    curr_region = regions[region_stack[-1]]
+    alias_m = _STATE_ALIAS_RE.match(cleaned)
+    if alias_m is not None:
+        raw_label, state_id, opens_brace = alias_m.groups()
+        is_composite = opens_brace is not None
+        _upsert_state(
+            curr_region.states,
+            state_id,
+            raw_label.strip(),
+            "composite" if is_composite else "state",
+            line_no,
+        )
+        if is_composite:
+            _open_composite_region(
+                state_id, curr_region, regions, region_stack, composite_frame_stack
+            )
+        return
+
+    stereo_m = _STATE_STEREOTYPE_RE.match(cleaned)
+    if stereo_m is not None:
+        state_id, stereotype = stereo_m.groups()
+        _upsert_state(curr_region.states, state_id, "", stereotype.lower(), line_no)
+        return
+
+    comp_m = _STATE_COMPOSITE_OPEN_RE.match(cleaned)
+    if comp_m is not None:
+        state_id = comp_m.group(1)
+        _upsert_state(curr_region.states, state_id, "", "composite", line_no)
+        _open_composite_region(
+            state_id, curr_region, regions, region_stack, composite_frame_stack
+        )
+        return
+
+    trans_candidate = _strip_state_class_suffix(cleaned)
+    trans_m = _STATE_TRANSITION_RE.match(trans_candidate)
+    if trans_m is not None:
+        src, dst, raw_label = trans_m.groups()
+        label = (raw_label or "").strip()
+        norm_label = " ".join(label.lower().split())
+        _upsert_state(curr_region.states, src, "", "state", line_no)
+        _upsert_state(curr_region.states, dst, "", "state", line_no)
+        curr_region.transitions.append(
+            StateTransition(
+                source=src,
+                target=dst,
+                label=label,
+                normalized_label=norm_label,
+                line=line_no,
+            )
+        )
+        return
+
+    desc_m = _STATE_DESC_RE.match(trans_candidate)
+    if desc_m is not None:
+        state_id, desc = desc_m.groups()
+        _upsert_state(curr_region.states, state_id, desc.strip(), "state", line_no)
+        return
+
+    if _NODE_ID_RE.fullmatch(trans_candidate) is not None:
+        _upsert_state(curr_region.states, trans_candidate, "", "state", line_no)
+        return
+
+    raise InputError(f"line {line_no}: unrecognized stateDiagram statement {cleaned!r}")
+
+
 def parse_statechart(block: RawMermaidBlock) -> StatechartDiagram:
     """Parse a Mermaid stateDiagram / stateDiagram-v2 block into scoped regions."""
     if block.kind != "statechart":
@@ -1741,17 +1886,9 @@ def parse_statechart(block: RawMermaidBlock) -> StatechartDiagram:
             f"block {block.block_index} is {block.diagram_header}, not a statechart"
         )
 
-    @dataclass
-    class _MutableRegion:
-        region_id: str
-        owner_state: str | None
-        states: dict[str, StateNode] = field(default_factory=dict)
-        transitions: list[StateTransition] = field(default_factory=list)
-        child_region_ids: list[str] = field(default_factory=list)
-
     root_id = "top"
-    regions: dict[str, _MutableRegion] = {
-        root_id: _MutableRegion(region_id=root_id, owner_state=None)
+    regions: dict[str, _MutableStateRegion] = {
+        root_id: _MutableStateRegion(region_id=root_id, owner_state=None)
     }
     region_stack: list[str] = [root_id]
     composite_frame_stack: list[tuple[str, int]] = []
@@ -1786,120 +1923,8 @@ def parse_statechart(block: RawMermaidBlock) -> StatechartDiagram:
             continue
 
         for cleaned in _expand_statechart_braces(cleaned_line):
-            if cleaned == "--":
-                if not composite_frame_stack:
-                    raise InputError(
-                        f"line {line_no}: concurrent separator '--' outside composite state"
-                    )
-                owner_state, count = composite_frame_stack[-1]
-                next_count = count + 1
-                composite_frame_stack[-1] = (owner_state, next_count)
-                new_region_id = f"{owner_state}#{next_count}"
-                while new_region_id in regions:
-                    next_count += 1
-                    new_region_id = f"{owner_state}#{next_count}"
-                regions[new_region_id] = _MutableRegion(
-                    region_id=new_region_id, owner_state=owner_state
-                )
-                parent_region_id = region_stack[-2]
-                regions[parent_region_id].child_region_ids.append(new_region_id)
-                region_stack[-1] = new_region_id
-                continue
-
-            if cleaned == "}":
-                if len(region_stack) <= 1:
-                    raise InputError(
-                        f"line {line_no}: unexpected '}}' outside composite state"
-                    )
-                region_stack.pop()
-                composite_frame_stack.pop()
-                continue
-
-            curr_region = regions[region_stack[-1]]
-
-            alias_m = _STATE_ALIAS_RE.match(cleaned)
-            if alias_m is not None:
-                raw_label, state_id, opens_brace = alias_m.groups()
-                is_composite = opens_brace is not None
-                _upsert_state(
-                    curr_region.states,
-                    state_id,
-                    raw_label.strip(),
-                    "composite" if is_composite else "state",
-                    line_no,
-                )
-                if is_composite:
-                    child_id = state_id
-                    suffix = 2
-                    while child_id in regions:
-                        child_id = f"{state_id}#{suffix}"
-                        suffix += 1
-                    regions[child_id] = _MutableRegion(
-                        region_id=child_id, owner_state=state_id
-                    )
-                    curr_region.child_region_ids.append(child_id)
-                    region_stack.append(child_id)
-                    composite_frame_stack.append((state_id, 1))
-                continue
-
-            stereo_m = _STATE_STEREOTYPE_RE.match(cleaned)
-            if stereo_m is not None:
-                state_id, stereotype = stereo_m.groups()
-                _upsert_state(
-                    curr_region.states, state_id, "", stereotype.lower(), line_no
-                )
-                continue
-
-            comp_m = _STATE_COMPOSITE_OPEN_RE.match(cleaned)
-            if comp_m is not None:
-                state_id = comp_m.group(1)
-                _upsert_state(curr_region.states, state_id, "", "composite", line_no)
-                child_id = state_id
-                suffix = 2
-                while child_id in regions:
-                    child_id = f"{state_id}#{suffix}"
-                    suffix += 1
-                regions[child_id] = _MutableRegion(
-                    region_id=child_id, owner_state=state_id
-                )
-                curr_region.child_region_ids.append(child_id)
-                region_stack.append(child_id)
-                composite_frame_stack.append((state_id, 1))
-                continue
-
-            trans_candidate = _strip_state_class_suffix(cleaned)
-            trans_m = _STATE_TRANSITION_RE.match(trans_candidate)
-            if trans_m is not None:
-                src, dst, raw_label = trans_m.groups()
-                label = (raw_label or "").strip()
-                norm_label = " ".join(label.lower().split())
-                _upsert_state(curr_region.states, src, "", "state", line_no)
-                _upsert_state(curr_region.states, dst, "", "state", line_no)
-                curr_region.transitions.append(
-                    StateTransition(
-                        source=src,
-                        target=dst,
-                        label=label,
-                        normalized_label=norm_label,
-                        line=line_no,
-                    )
-                )
-                continue
-
-            desc_m = _STATE_DESC_RE.match(trans_candidate)
-            if desc_m is not None:
-                state_id, desc = desc_m.groups()
-                _upsert_state(
-                    curr_region.states, state_id, desc.strip(), "state", line_no
-                )
-                continue
-
-            if _NODE_ID_RE.fullmatch(trans_candidate) is not None:
-                _upsert_state(curr_region.states, trans_candidate, "", "state", line_no)
-                continue
-
-            raise InputError(
-                f"line {line_no}: unrecognized stateDiagram statement {cleaned!r}"
+            _process_statechart_token(
+                cleaned, line_no, regions, region_stack, composite_frame_stack
             )
 
     if in_note:
@@ -1927,15 +1952,140 @@ def parse_statechart(block: RawMermaidBlock) -> StatechartDiagram:
     )
 
 
+def _find_unreachable_states(
+    diagram: StatechartDiagram,
+    region: StateRegion,
+    state_ids: Sequence[str],
+    adj: dict[str, list[str]],
+    start_targets: Sequence[str],
+) -> tuple[set[str], list[MermaidFinding]]:
+    if not start_targets:
+        return set(state_ids), []
+    reachable: set[str] = set()
+    queue: deque[str] = deque()
+    for target in start_targets:
+        if target not in reachable:
+            reachable.add(target)
+            queue.append(target)
+    while queue:
+        curr = queue.popleft()
+        for nxt in adj[curr]:
+            if nxt not in reachable:
+                reachable.add(nxt)
+                queue.append(nxt)
+    findings = [
+        MermaidFinding(
+            block_index=diagram.block_index,
+            line=region.states[sid].line,
+            code="unreachable_state",
+            message=(
+                f"state '{sid}' in region '{region.region_id}' is "
+                "not reachable from '[*]'"
+            ),
+            witness={"region": region.region_id, "state": sid},
+        )
+        for sid in state_ids
+        if sid not in reachable
+    ]
+    return reachable, findings
+
+
+def _check_region_termination(
+    diagram: StatechartDiagram,
+    region: StateRegion,
+    state_ids: Sequence[str],
+    reachable: set[str],
+    rev_adj: dict[str, list[str]],
+    terminal_sources: Sequence[str],
+    child_regions_by_owner: dict[str, list[str]],
+    composite_clean_termination: dict[str, bool],
+) -> tuple[bool, list[MermaidFinding]]:
+    if not terminal_sources:
+        return False, []
+    can_terminate: set[str] = set()
+    rev_queue: deque[str] = deque()
+    for src in terminal_sources:
+        if src not in can_terminate:
+            can_terminate.add(src)
+            rev_queue.append(src)
+    for sid in state_ids:
+        sub_ids = child_regions_by_owner.get(sid)
+        if (
+            sub_ids
+            and all(composite_clean_termination.get(cid, False) for cid in sub_ids)
+            and sid not in can_terminate
+        ):
+            can_terminate.add(sid)
+            rev_queue.append(sid)
+
+    while rev_queue:
+        curr = rev_queue.popleft()
+        for pred in rev_adj[curr]:
+            if pred not in can_terminate:
+                can_terminate.add(pred)
+                rev_queue.append(pred)
+
+    findings = [
+        MermaidFinding(
+            block_index=diagram.block_index,
+            line=region.states[sid].line,
+            code="no_path_to_terminal",
+            message=(
+                f"state '{sid}' in region '{region.region_id}' has "
+                "no directed path to terminal '[*]'"
+            ),
+            witness={"region": region.region_id, "state": sid},
+        )
+        for sid in state_ids
+        if sid in reachable and sid not in can_terminate
+    ]
+    return not findings, findings
+
+
+def _find_ambiguous_transitions(
+    block_index: int,
+    region: StateRegion,
+) -> list[MermaidFinding]:
+    by_source_label: dict[tuple[str, str], list[StateTransition]] = {}
+    for tr in region.transitions:
+        if tr.normalized_label:
+            by_source_label.setdefault((tr.source, tr.normalized_label), []).append(tr)
+
+    findings: list[MermaidFinding] = []
+    for (src, norm_label), group in by_source_label.items():
+        distinct_targets: list[str] = []
+        for tr in group:
+            if tr.target not in distinct_targets:
+                distinct_targets.append(tr.target)
+        if len(distinct_targets) > 1:
+            findings.append(
+                MermaidFinding(
+                    block_index=block_index,
+                    line=group[1].line,
+                    code="ambiguous_transition",
+                    message=(
+                        f"ambiguous transitions from '{src}' on label '{group[0].label}' "
+                        f"to distinct targets {', '.join(distinct_targets)}"
+                    ),
+                    witness={
+                        "region": region.region_id,
+                        "source": src,
+                        "label": norm_label,
+                        "targets": distinct_targets,
+                    },
+                )
+            )
+    return findings
+
+
 def _lint_state_region(
     diagram: StatechartDiagram,
     region: StateRegion,
     composite_clean_termination: dict[str, bool],
 ) -> tuple[list[MermaidFinding], bool]:
     """Lint one statechart region and return (findings, handles_termination_cleanly)."""
-    findings: list[MermaidFinding] = []
     if not region.states and not region.transitions:
-        return findings, False
+        return [], False
 
     state_ids = list(region.states.keys())
     adj: dict[str, list[str]] = {sid: [] for sid in state_ids}
@@ -1958,109 +2108,21 @@ def _lint_state_region(
         if child.owner_state is not None and (child.states or child.transitions):
             child_regions_by_owner.setdefault(child.owner_state, []).append(child_id)
 
-    if start_targets:
-        reachable: set[str] = set()
-        queue: deque[str] = deque()
-        for target in start_targets:
-            if target not in reachable:
-                reachable.add(target)
-                queue.append(target)
-        while queue:
-            curr = queue.popleft()
-            for nxt in adj[curr]:
-                if nxt not in reachable:
-                    reachable.add(nxt)
-                    queue.append(nxt)
-        for sid in state_ids:
-            if sid not in reachable:
-                findings.append(
-                    MermaidFinding(
-                        block_index=diagram.block_index,
-                        line=region.states[sid].line,
-                        code="unreachable_state",
-                        message=(
-                            f"state '{sid}' in region '{region.region_id}' is "
-                            "not reachable from '[*]'"
-                        ),
-                        witness={"region": region.region_id, "state": sid},
-                    )
-                )
-    else:
-        reachable = set(state_ids)
-
-    handles_termination = False
-    if terminal_sources:
-        can_terminate: set[str] = set()
-        rev_queue: deque[str] = deque()
-        for src in terminal_sources:
-            if src not in can_terminate:
-                can_terminate.add(src)
-                rev_queue.append(src)
-        for sid in state_ids:
-            sub_ids = child_regions_by_owner.get(sid)
-            if sub_ids and all(
-                composite_clean_termination.get(cid, False) for cid in sub_ids
-            ):
-                if sid not in can_terminate:
-                    can_terminate.add(sid)
-                    rev_queue.append(sid)
-
-        while rev_queue:
-            curr = rev_queue.popleft()
-            for pred in rev_adj[curr]:
-                if pred not in can_terminate:
-                    can_terminate.add(pred)
-                    rev_queue.append(pred)
-
-        bad_terminal_states: list[str] = []
-        for sid in state_ids:
-            if sid in reachable and sid not in can_terminate:
-                bad_terminal_states.append(sid)
-                findings.append(
-                    MermaidFinding(
-                        block_index=diagram.block_index,
-                        line=region.states[sid].line,
-                        code="no_path_to_terminal",
-                        message=(
-                            f"state '{sid}' in region '{region.region_id}' has "
-                            "no directed path to terminal '[*]'"
-                        ),
-                        witness={"region": region.region_id, "state": sid},
-                    )
-                )
-        handles_termination = not bad_terminal_states
-
-    by_source_label: dict[tuple[str, str], list[StateTransition]] = {}
-    for tr in region.transitions:
-        if not tr.normalized_label:
-            continue
-        by_source_label.setdefault((tr.source, tr.normalized_label), []).append(tr)
-
-    for (src, norm_label), group in by_source_label.items():
-        distinct_targets: list[str] = []
-        for tr in group:
-            if tr.target not in distinct_targets:
-                distinct_targets.append(tr.target)
-        if len(distinct_targets) > 1:
-            findings.append(
-                MermaidFinding(
-                    block_index=diagram.block_index,
-                    line=group[1].line,
-                    code="ambiguous_transition",
-                    message=(
-                        f"ambiguous transitions from '{src}' on label '{group[0].label}' "
-                        f"to distinct targets {', '.join(distinct_targets)}"
-                    ),
-                    witness={
-                        "region": region.region_id,
-                        "source": src,
-                        "label": norm_label,
-                        "targets": distinct_targets,
-                    },
-                )
-            )
-
-    return findings, handles_termination
+    reachable, reach_findings = _find_unreachable_states(
+        diagram, region, state_ids, adj, start_targets
+    )
+    handles_termination, term_findings = _check_region_termination(
+        diagram,
+        region,
+        state_ids,
+        reachable,
+        rev_adj,
+        terminal_sources,
+        child_regions_by_owner,
+        composite_clean_termination,
+    )
+    ambig_findings = _find_ambiguous_transitions(diagram.block_index, region)
+    return [*reach_findings, *term_findings, *ambig_findings], handles_termination
 
 
 def lint_statechart(diagram: StatechartDiagram) -> list[MermaidFinding]:
@@ -2306,6 +2368,233 @@ def _graph_nodes_and_edges_for_mediation(
     return all_states, all_edges
 
 
+def _select_checked_blocks(
+    raw_blocks: Sequence[RawMermaidBlock],
+    *,
+    block_index: int | None,
+    acyclic: bool,
+) -> list[RawMermaidBlock]:
+    if block_index is not None:
+        target = raw_blocks[block_index]
+        if target.kind == "skipped":
+            raise InputError(
+                f"block {block_index} has unsupported diagram type "
+                f"{target.diagram_header!r}"
+            )
+        selected_blocks = [target]
+    else:
+        selected_blocks = list(raw_blocks)
+
+    flowchart_indices = [
+        b.block_index for b in selected_blocks if b.kind == "flowchart"
+    ]
+    if acyclic and not flowchart_indices:
+        raise InputError("--acyclic requires at least one flowchart block")
+
+    if block_index is not None and acyclic:
+        target = raw_blocks[block_index]
+        if target.kind != "flowchart":
+            raise InputError(
+                f"--acyclic requires a flowchart block, got {target.diagram_header!r} "
+                f"at block {block_index}"
+            )
+    return selected_blocks
+
+
+def _lint_selected_block(
+    block: RawMermaidBlock,
+    parsed_by_index: dict[int, FlowchartGraph | StatechartDiagram],
+    *,
+    acyclic: bool,
+) -> tuple[BlockSummary, list[MermaidFinding]]:
+    if block.kind == "skipped":
+        if (
+            block.directives.acyclic
+            or block.directives.mediates
+            or block.directives.parent_map is not None
+        ):
+            raise InputError(
+                f"block {block.block_index} ({block.diagram_header}) cannot carry "
+                "inline check or parent-map directives"
+            )
+        summary = BlockSummary(
+            block_index=block.block_index,
+            start_line=block.start_line,
+            diagram_type=block.diagram_header,
+            status="skipped_diagram_type",
+            node_count=0,
+            edge_count=0,
+        )
+        return summary, []
+
+    parsed = parsed_by_index[block.block_index]
+    findings: list[MermaidFinding] = []
+    if isinstance(parsed, FlowchartGraph):
+        summary = BlockSummary(
+            block_index=block.block_index,
+            start_line=block.start_line,
+            diagram_type=block.diagram_header,
+            status="checked",
+            node_count=len(parsed.nodes),
+            edge_count=len(parsed.edges),
+        )
+        findings.extend(lint_flowchart(parsed))
+        if acyclic or block.directives.acyclic:
+            findings.extend(check_acyclic(parsed))
+    else:
+        assert isinstance(parsed, StatechartDiagram)
+        unique_states = {
+            sid for region in parsed.regions.values() for sid in region.states
+        }
+        total_transitions = sum(
+            len(region.transitions) for region in parsed.regions.values()
+        )
+        summary = BlockSummary(
+            block_index=block.block_index,
+            start_line=block.start_line,
+            diagram_type=block.diagram_header,
+            status="checked",
+            node_count=len(unique_states),
+            edge_count=total_transitions,
+        )
+        if block.directives.acyclic:
+            raise InputError(
+                f"line {block.directives.acyclic_line}: "
+                "inline 'check: acyclic' is only supported on flowchart blocks"
+            )
+        findings.extend(lint_statechart(parsed))
+
+    if block.directives.mediates:
+        m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(parsed)
+        for rule in block.directives.mediates:
+            findings.extend(
+                check_mediation(m_nodes, m_edges, rule, block_index=block.block_index)
+            )
+    return summary, findings
+
+
+def _run_cli_mediation_checks(
+    cli_mediates: Sequence[MediateRule],
+    parsed_by_index: dict[int, FlowchartGraph | StatechartDiagram],
+    selected_blocks: Sequence[RawMermaidBlock],
+    *,
+    block_index: int | None,
+) -> list[MermaidFinding]:
+    if not cli_mediates:
+        return []
+    findings: list[MermaidFinding] = []
+    if block_index is not None:
+        parsed = parsed_by_index[block_index]
+        m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(parsed)
+        for rule in cli_mediates:
+            findings.extend(
+                check_mediation(m_nodes, m_edges, rule, block_index=block_index)
+            )
+        return findings
+
+    graph_blocks = [
+        parsed_by_index[b.block_index] for b in selected_blocks if b.kind != "skipped"
+    ]
+    if not graph_blocks:
+        raise InputError(
+            "--must-mediate requires at least one flowchart or statechart block"
+        )
+
+    for rule in cli_mediates:
+        if len(graph_blocks) == 1:
+            only = graph_blocks[0]
+            m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(only)
+            findings.extend(
+                check_mediation(m_nodes, m_edges, rule, block_index=only.block_index)
+            )
+            continue
+
+        matched_any = False
+        for candidate in graph_blocks:
+            m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(candidate)
+            node_set = set(m_nodes)
+            if (
+                rule.source in node_set
+                and rule.target in node_set
+                and rule.mediator in node_set
+            ):
+                matched_any = True
+                findings.extend(
+                    check_mediation(
+                        m_nodes, m_edges, rule, block_index=candidate.block_index
+                    )
+                )
+        if not matched_any:
+            raise InputError(
+                f"mediation rule {rule.source} -> {rule.target} via {rule.mediator}: "
+                "no checkable block contains all three nodes"
+            )
+    return findings
+
+
+def _run_homomorphism_checks(
+    raw_blocks: Sequence[RawMermaidBlock],
+    parsed_by_index: dict[int, FlowchartGraph | StatechartDiagram],
+    *,
+    cli_parent_map: dict[str, str] | None,
+    parent_block: int | None,
+    detail_block: int | None,
+) -> list[MermaidFinding]:
+    inline_parent_blocks = [
+        b for b in raw_blocks if b.directives.parent_map is not None
+    ]
+    if (parent_block is not None or detail_block is not None) and (
+        cli_parent_map is None and not inline_parent_blocks
+    ):
+        raise InputError(
+            "--parent-block/--detail-block requires --parent-map or an inline parent-map directive"
+        )
+
+    homomorphism_jobs: list[tuple[int, int, dict[str, str]]] = []
+    if cli_parent_map is not None:
+        p_idx, d_idx = _resolve_homomorphism_pair(
+            raw_blocks,
+            parsed_by_index,
+            parent_block=parent_block,
+            detail_block=detail_block,
+            inline_anchor_block=None,
+            mapping=cli_parent_map,
+        )
+        homomorphism_jobs.append((p_idx, d_idx, cli_parent_map))
+    elif inline_parent_blocks:
+        if (parent_block is not None or detail_block is not None) and len(
+            inline_parent_blocks
+        ) > 1:
+            raise InputError(
+                "multiple inline parent-map directives found; specify --parent-map to disambiguate"
+            )
+        anchor_list = (
+            [inline_parent_blocks[0]]
+            if (parent_block is not None or detail_block is not None)
+            else inline_parent_blocks
+        )
+        for anchor in anchor_list:
+            assert anchor.directives.parent_map is not None
+            p_idx, d_idx = _resolve_homomorphism_pair(
+                raw_blocks,
+                parsed_by_index,
+                parent_block=parent_block,
+                detail_block=detail_block,
+                inline_anchor_block=anchor.block_index,
+                mapping=anchor.directives.parent_map,
+            )
+            homomorphism_jobs.append((p_idx, d_idx, anchor.directives.parent_map))
+
+    findings: list[MermaidFinding] = []
+    for p_idx, d_idx, p_map in homomorphism_jobs:
+        parent_graph = parsed_by_index[p_idx]
+        detail_graph = parsed_by_index[d_idx]
+        assert isinstance(parent_graph, FlowchartGraph)
+        assert isinstance(detail_graph, FlowchartGraph)
+        findings.extend(check_homomorphism(parent_graph, detail_graph, p_map))
+    return findings
+
+
 def analyze_blocks(
     raw_blocks: Sequence[RawMermaidBlock],
     *,
@@ -2344,213 +2633,35 @@ def analyze_blocks(
         elif block.kind == "statechart":
             parsed_by_index[block.block_index] = parse_statechart(block)
 
-    if block_index is not None:
-        target = raw_blocks[block_index]
-        if target.kind == "skipped":
-            raise InputError(
-                f"block {block_index} has unsupported diagram type "
-                f"{target.diagram_header!r}"
-            )
-        selected_blocks = [target]
-    else:
-        selected_blocks = list(raw_blocks)
-
-    flowchart_indices = [
-        b.block_index for b in selected_blocks if b.kind == "flowchart"
-    ]
-    if acyclic and not flowchart_indices:
-        raise InputError("--acyclic requires at least one flowchart block")
-
-    if block_index is not None and acyclic:
-        target = raw_blocks[block_index]
-        if target.kind != "flowchart":
-            raise InputError(
-                f"--acyclic requires a flowchart block, got {target.diagram_header!r} "
-                f"at block {block_index}"
-            )
+    selected_blocks = _select_checked_blocks(
+        raw_blocks, block_index=block_index, acyclic=acyclic
+    )
 
     summaries: list[BlockSummary] = []
     findings: list[MermaidFinding] = []
-
     for block in selected_blocks:
-        if block.kind == "skipped":
-            summaries.append(
-                BlockSummary(
-                    block_index=block.block_index,
-                    start_line=block.start_line,
-                    diagram_type=block.diagram_header,
-                    status="skipped_diagram_type",
-                    node_count=0,
-                    edge_count=0,
-                )
-            )
-            if (
-                block.directives.acyclic
-                or block.directives.mediates
-                or block.directives.parent_map is not None
-            ):
-                raise InputError(
-                    f"block {block.block_index} ({block.diagram_header}) cannot carry "
-                    "inline check or parent-map directives"
-                )
-            continue
+        summary, block_findings = _lint_selected_block(
+            block, parsed_by_index, acyclic=acyclic
+        )
+        summaries.append(summary)
+        findings.extend(block_findings)
 
-        parsed = parsed_by_index[block.block_index]
-        if isinstance(parsed, FlowchartGraph):
-            summaries.append(
-                BlockSummary(
-                    block_index=block.block_index,
-                    start_line=block.start_line,
-                    diagram_type=block.diagram_header,
-                    status="checked",
-                    node_count=len(parsed.nodes),
-                    edge_count=len(parsed.edges),
-                )
-            )
-            findings.extend(lint_flowchart(parsed))
-            if acyclic or block.directives.acyclic:
-                findings.extend(check_acyclic(parsed))
-        else:
-            assert isinstance(parsed, StatechartDiagram)
-            unique_states = {
-                sid for region in parsed.regions.values() for sid in region.states
-            }
-            total_transitions = sum(
-                len(region.transitions) for region in parsed.regions.values()
-            )
-            summaries.append(
-                BlockSummary(
-                    block_index=block.block_index,
-                    start_line=block.start_line,
-                    diagram_type=block.diagram_header,
-                    status="checked",
-                    node_count=len(unique_states),
-                    edge_count=total_transitions,
-                )
-            )
-            if block.directives.acyclic:
-                raise InputError(
-                    f"line {block.directives.acyclic_line}: "
-                    "inline 'check: acyclic' is only supported on flowchart blocks"
-                )
-            findings.extend(lint_statechart(parsed))
-
-        if block.directives.mediates:
-            m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(parsed)
-            for rule in block.directives.mediates:
-                findings.extend(
-                    check_mediation(
-                        m_nodes, m_edges, rule, block_index=block.block_index
-                    )
-                )
-
-    for rule in cli_mediates:
-        if block_index is not None:
-            parsed = parsed_by_index[block_index]
-            m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(parsed)
-            findings.extend(
-                check_mediation(m_nodes, m_edges, rule, block_index=block_index)
-            )
-            continue
-
-        graph_blocks = [
-            parsed_by_index[b.block_index]
-            for b in selected_blocks
-            if b.kind != "skipped"
-        ]
-        if not graph_blocks:
-            raise InputError(
-                "--must-mediate requires at least one flowchart or statechart block"
-            )
-        if len(graph_blocks) == 1:
-            only = graph_blocks[0]
-            m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(only)
-            findings.extend(
-                check_mediation(m_nodes, m_edges, rule, block_index=only.block_index)
-            )
-            continue
-
-        matched_any = False
-        for candidate in graph_blocks:
-            m_nodes, m_edges = _graph_nodes_and_edges_for_mediation(candidate)
-            node_set = set(m_nodes)
-            if (
-                rule.source in node_set
-                and rule.target in node_set
-                and rule.mediator in node_set
-            ):
-                matched_any = True
-                findings.extend(
-                    check_mediation(
-                        m_nodes, m_edges, rule, block_index=candidate.block_index
-                    )
-                )
-        if not matched_any:
-            raise InputError(
-                f"mediation rule {rule.source} -> {rule.target} via {rule.mediator}: "
-                "no checkable block contains all three nodes"
-            )
+    findings.extend(
+        _run_cli_mediation_checks(
+            cli_mediates, parsed_by_index, selected_blocks, block_index=block_index
+        )
+    )
 
     if block_index is None:
-        inline_parent_blocks = [
-            b for b in raw_blocks if b.directives.parent_map is not None
-        ]
-        if (parent_block is not None or detail_block is not None) and (
-            cli_parent_map is None and not inline_parent_blocks
-        ):
-            raise InputError(
-                "--parent-block/--detail-block requires --parent-map or an inline parent-map directive"
-            )
-
-        homomorphism_jobs: list[tuple[int, int, dict[str, str]]] = []
-        if cli_parent_map is not None:
-            p_idx, d_idx = _resolve_homomorphism_pair(
+        findings.extend(
+            _run_homomorphism_checks(
                 raw_blocks,
                 parsed_by_index,
+                cli_parent_map=cli_parent_map,
                 parent_block=parent_block,
                 detail_block=detail_block,
-                inline_anchor_block=None,
-                mapping=cli_parent_map,
             )
-            homomorphism_jobs.append((p_idx, d_idx, cli_parent_map))
-        elif inline_parent_blocks:
-            if parent_block is not None or detail_block is not None:
-                if len(inline_parent_blocks) > 1:
-                    raise InputError(
-                        "multiple inline parent-map directives found; specify --parent-map to disambiguate"
-                    )
-                anchor = inline_parent_blocks[0]
-                assert anchor.directives.parent_map is not None
-                p_idx, d_idx = _resolve_homomorphism_pair(
-                    raw_blocks,
-                    parsed_by_index,
-                    parent_block=parent_block,
-                    detail_block=detail_block,
-                    inline_anchor_block=anchor.block_index,
-                    mapping=anchor.directives.parent_map,
-                )
-                homomorphism_jobs.append((p_idx, d_idx, anchor.directives.parent_map))
-            else:
-                for anchor in inline_parent_blocks:
-                    assert anchor.directives.parent_map is not None
-                    p_idx, d_idx = _resolve_homomorphism_pair(
-                        raw_blocks,
-                        parsed_by_index,
-                        parent_block=None,
-                        detail_block=None,
-                        inline_anchor_block=anchor.block_index,
-                        mapping=anchor.directives.parent_map,
-                    )
-                    homomorphism_jobs.append(
-                        (p_idx, d_idx, anchor.directives.parent_map)
-                    )
-
-        for p_idx, d_idx, p_map in homomorphism_jobs:
-            parent_graph = parsed_by_index[p_idx]
-            detail_graph = parsed_by_index[d_idx]
-            assert isinstance(parent_graph, FlowchartGraph)
-            assert isinstance(detail_graph, FlowchartGraph)
-            findings.extend(check_homomorphism(parent_graph, detail_graph, p_map))
+        )
 
     return summaries, findings
 

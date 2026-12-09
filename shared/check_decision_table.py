@@ -360,6 +360,118 @@ def _is_separator_row(cells: Sequence[str]) -> bool:
     )
 
 
+def _consume_html_comment(
+    lines: Sequence[str], start_idx: int
+) -> tuple[int, tuple[int, str] | None]:
+    comment_start_line = start_idx + 1
+    first_stripped = lines[start_idx].strip()
+    comment_chunks = [first_stripped]
+    end_pos = first_stripped.find("-->", 4)
+    idx = start_idx
+    while end_pos == -1:
+        idx += 1
+        if idx >= len(lines):
+            if _META_START_RE.match("\n".join(comment_chunks).strip()) is not None:
+                raise InputError(
+                    f"line {comment_start_line}: unclosed decision-table HTML comment"
+                )
+            return idx + 1, None
+        next_line = lines[idx]
+        comment_chunks.append(next_line)
+        end_pos = next_line.find("-->")
+
+    full_comment = "\n".join(comment_chunks)
+    before_close, trailing_after = full_comment.split("-->", 1)
+    meta_match = _META_START_RE.match(before_close.strip())
+    if meta_match is not None:
+        if trailing_after.strip():
+            raise InputError(
+                f"line {comment_start_line}: unexpected trailing text after decision-table comment"
+            )
+        return idx + 1, (comment_start_line, meta_match.group(1).strip())
+    return idx + 1, None
+
+
+def _parse_raw_table_rows(
+    lines: Sequence[str],
+    start_row_idx: int,
+    num_cols: int,
+    double_split: int | None,
+) -> tuple[tuple[tuple[int, tuple[str, ...]], ...], int]:
+    table_rows: list[tuple[int, tuple[str, ...]]] = []
+    row_idx = start_row_idx
+    n = len(lines)
+    while row_idx < n:
+        row_line = lines[row_idx]
+        if (
+            not row_line.strip()
+            or _FENCE_OPEN_RE.match(row_line) is not None
+            or row_line.lstrip().startswith("<!--")
+        ):
+            break
+        row_parsed = _split_table_row(row_line)
+        if row_parsed is None:
+            break
+        row_cells, row_splits = row_parsed
+        if len(row_cells) != num_cols:
+            raise InputError(
+                f"line {row_idx + 1}: expected {num_cols} columns, got {len(row_cells)}"
+            )
+        if row_splits and (double_split is None or row_splits != [double_split]):
+            raise InputError(
+                f"line {row_idx + 1}: row '||' boundary does not match header"
+            )
+        table_rows.append((row_idx + 1, tuple(row_cells)))
+        row_idx += 1
+    return tuple(table_rows), row_idx
+
+
+def _try_parse_raw_table(
+    lines: Sequence[str],
+    start_idx: int,
+    table_index: int,
+    active_meta: tuple[int, str] | None,
+) -> tuple[_RawTable, int] | None:
+    if start_idx + 1 >= len(lines):
+        return None
+    header_parsed = _split_table_row(lines[start_idx])
+    if header_parsed is None:
+        return None
+    next_line = lines[start_idx + 1]
+    if _FENCE_OPEN_RE.match(next_line) is not None:
+        return None
+    sep_parsed = _split_table_row(next_line)
+    if (
+        sep_parsed is None
+        or not _is_separator_row(sep_parsed[0])
+        or len(header_parsed[0]) != len(sep_parsed[0])
+    ):
+        return None
+
+    header_cells, header_splits = header_parsed
+    _, sep_splits = sep_parsed
+    line_no = start_idx + 1
+    if len(header_splits) > 1:
+        raise InputError(
+            f"line {line_no}: header has multiple '||' input/output separators"
+        )
+    if len(sep_splits) > 1 or (sep_splits and header_splits != sep_splits):
+        raise InputError(f"line {line_no + 1}: separator '||' does not match header")
+    double_split = header_splits[0] if header_splits else None
+    table_rows, next_idx = _parse_raw_table_rows(
+        lines, start_idx + 2, len(header_cells), double_split
+    )
+    raw_table = _RawTable(
+        table_index=table_index,
+        header_line=line_no,
+        headers=tuple(header_cells),
+        double_pipe_split=double_split,
+        rows=table_rows,
+        comment_meta=active_meta,
+    )
+    return raw_table, next_idx
+
+
 def _extract_raw_tables(text: str) -> list[_RawTable]:
     lines = text.splitlines()
     n = len(lines)
@@ -372,7 +484,6 @@ def _extract_raw_tables(text: str) -> list[_RawTable]:
 
     while idx < n:
         line = lines[idx]
-        line_no = idx + 1
 
         if fence_char is not None:
             close_match = _FENCE_CLOSE_RE.match(line)
@@ -402,111 +513,15 @@ def _extract_raw_tables(text: str) -> list[_RawTable]:
             continue
 
         if stripped.startswith("<!--"):
-            comment_start_line = line_no
-            comment_chunks = [stripped]
-            end_pos = stripped.find("-->", 4)
-            while end_pos == -1:
-                idx += 1
-                if idx >= n:
-                    if (
-                        _META_START_RE.match("\n".join(comment_chunks).strip())
-                        is not None
-                    ):
-                        raise InputError(
-                            f"line {comment_start_line}: unclosed decision-table HTML comment"
-                        )
-                    break
-                next_line = lines[idx]
-                comment_chunks.append(next_line)
-                end_pos = next_line.find("-->")
-                if end_pos != -1:
-                    trailing = next_line[end_pos + 3 :].strip()
-                    if trailing:
-                        active_meta = None
-                    break
-            else:
-                trailing = stripped[end_pos + 3 :].strip()
-                if trailing:
-                    active_meta = None
-            full_comment = "\n".join(comment_chunks)
-            if "-->" in full_comment:
-                before_close = full_comment.split("-->", 1)[0]
-                meta_match = _META_START_RE.match(before_close.strip())
-                if meta_match is not None:
-                    trailing_after = full_comment.split("-->", 1)[1].strip()
-                    if trailing_after:
-                        raise InputError(
-                            f"line {comment_start_line}: unexpected trailing text after decision-table comment"
-                        )
-                    active_meta = (comment_start_line, meta_match.group(1).strip())
-                else:
-                    active_meta = None
-            idx += 1
+            idx, active_meta = _consume_html_comment(lines, idx)
             continue
 
-        header_parsed = _split_table_row(line)
-        if header_parsed is not None and idx + 1 < n:
-            next_line = lines[idx + 1]
-            if _FENCE_OPEN_RE.match(next_line) is None:
-                sep_parsed = _split_table_row(next_line)
-                if (
-                    sep_parsed is not None
-                    and _is_separator_row(sep_parsed[0])
-                    and len(header_parsed[0]) == len(sep_parsed[0])
-                ):
-                    header_cells, header_splits = header_parsed
-                    _, sep_splits = sep_parsed
-                    table_idx = len(raw_tables)
-                    if len(header_splits) > 1:
-                        raise InputError(
-                            f"line {line_no}: header has multiple '||' input/output separators"
-                        )
-                    if len(sep_splits) > 1 or (
-                        sep_splits and header_splits != sep_splits
-                    ):
-                        raise InputError(
-                            f"line {line_no + 1}: separator '||' does not match header"
-                        )
-                    double_split = header_splits[0] if header_splits else None
-                    table_rows: list[tuple[int, tuple[str, ...]]] = []
-                    row_idx = idx + 2
-                    while row_idx < n:
-                        row_line = lines[row_idx]
-                        if not row_line.strip():
-                            break
-                        if _FENCE_OPEN_RE.match(row_line) is not None:
-                            break
-                        if row_line.lstrip().startswith("<!--"):
-                            break
-                        row_parsed = _split_table_row(row_line)
-                        if row_parsed is None:
-                            break
-                        row_cells, row_splits = row_parsed
-                        if len(row_cells) != len(header_cells):
-                            raise InputError(
-                                f"line {row_idx + 1}: expected {len(header_cells)} columns, got {len(row_cells)}"
-                            )
-                        if row_splits:
-                            if double_split is None or row_splits != [double_split]:
-                                raise InputError(
-                                    f"line {row_idx + 1}: row '||' boundary does not match header"
-                                )
-                        table_rows.append((row_idx + 1, tuple(row_cells)))
-                        row_idx += 1
-
-                    raw_tables.append(
-                        _RawTable(
-                            table_index=table_idx,
-                            header_line=line_no,
-                            headers=tuple(header_cells),
-                            double_pipe_split=double_split,
-                            rows=tuple(table_rows),
-                            comment_meta=active_meta,
-                        )
-                    )
-                    active_meta = None
-                    idx = row_idx
-                    continue
+        parsed_table = _try_parse_raw_table(lines, idx, len(raw_tables), active_meta)
+        if parsed_table is not None:
+            raw_table, idx = parsed_table
+            raw_tables.append(raw_table)
+            active_meta = None
+            continue
 
         active_meta = None
         idx += 1
@@ -539,11 +554,7 @@ def _split_top_level(text: str, separators: frozenset[str], context: str) -> lis
     return parts
 
 
-def _split_directives(body: str, line_no: int) -> dict[str, str]:
-    """Parse `key=value` directives separated by `;` or `,` at paren depth 0."""
-    if not body.strip():
-        raise InputError(f"line {line_no}: empty decision-table metadata comment")
-
+def _find_directive_key_spans(body: str, line_no: int) -> list[tuple[int, int, str]]:
     depth_zero_spans: list[tuple[int, int, str]] = []
     depth = 0
     idx = 0
@@ -563,19 +574,25 @@ def _split_directives(body: str, line_no: int) -> dict[str, str]:
             continue
         if depth == 0:
             match = _KEY_START_RE.match(body, idx)
-            if match is not None:
-                prev_ok = idx == 0 or body[idx - 1] in (";", ",", " ", "\t", "\n", "\r")
-                if prev_ok:
-                    depth_zero_spans.append(
-                        (match.start(), match.end(), match.group(1))
-                    )
-                    idx = match.end()
-                    continue
+            if match is not None and (
+                idx == 0 or body[idx - 1] in (";", ",", " ", "\t", "\n", "\r")
+            ):
+                depth_zero_spans.append((match.start(), match.end(), match.group(1)))
+                idx = match.end()
+                continue
         idx += 1
 
     if depth != 0:
         raise InputError(f"line {line_no}: unclosed '(' in decision-table metadata")
+    return depth_zero_spans
 
+
+def _split_directives(body: str, line_no: int) -> dict[str, str]:
+    """Parse `key=value` directives separated by `;` or `,` at paren depth 0."""
+    if not body.strip():
+        raise InputError(f"line {line_no}: empty decision-table metadata comment")
+
+    depth_zero_spans = _find_directive_key_spans(body, line_no)
     if not depth_zero_spans:
         raise InputError(
             f"line {line_no}: invalid decision-table metadata {body!r}; expected hit_policy=, inputs=, or outputs="
@@ -594,8 +611,7 @@ def _split_directives(body: str, line_no: int) -> dict[str, str]:
             if pos + 1 < len(depth_zero_spans)
             else len(body)
         )
-        raw_val = body[val_start:val_end].strip()
-        raw_val = raw_val.rstrip(";,").strip()
+        raw_val = body[val_start:val_end].strip().rstrip(";,").strip()
         if not raw_val:
             raise InputError(f"line {line_no}: empty value for metadata key {key!r}")
         if key not in _VALID_DIRECTIVE_KEYS:
@@ -800,35 +816,22 @@ def _parse_one_of_items(
     return OneOf(values=tuple(parsed))
 
 
-def _parse_single_predicate(
-    text: str, line_no: int, col_name: str, *, allow_unbraced_comma: bool
-) -> CellPred:
-    token = text.strip()
-    if not token:
-        raise InputError(f"line {line_no} column {col_name!r}: empty predicate")
+def _parse_braced_one_of(token: str, line_no: int, col_name: str) -> OneOf:
+    if not (token.startswith("{") and token.endswith("}")):
+        raise InputError(
+            f"line {line_no} column {col_name!r}: unbalanced braces in {token!r}"
+        )
+    inner = token[1:-1].strip()
+    if not inner or "{" in inner or "}" in inner:
+        raise InputError(
+            f"line {line_no} column {col_name!r}: invalid set predicate {token!r}"
+        )
+    return _parse_one_of_items(inner.split(","), line_no, col_name, token)
 
-    if token in ("*", "-") or token.lower() == "any":
-        return Wildcard()
 
-    if token.startswith("{") or token.endswith("}"):
-        if not (token.startswith("{") and token.endswith("}")):
-            raise InputError(
-                f"line {line_no} column {col_name!r}: unbalanced braces in {token!r}"
-            )
-        inner = token[1:-1].strip()
-        if not inner or "{" in inner or "}" in inner:
-            raise InputError(
-                f"line {line_no} column {col_name!r}: invalid set predicate {token!r}"
-            )
-        return _parse_one_of_items(inner.split(","), line_no, col_name, token)
-
-    if "," in token:
-        if not allow_unbraced_comma:
-            raise InputError(
-                f"line {line_no} column {col_name!r}: wrap comma list in '{{...}}' when combining with 'and'/'&' in {token!r}"
-            )
-        return _parse_one_of_items(token.split(","), line_no, col_name, token)
-
+def _parse_operator_predicate(
+    token: str, line_no: int, col_name: str
+) -> CellPred | None:
     for bad_op in ("===", "!==", "<>", "=>", "=<", "~="):
         if token.startswith(bad_op):
             raise InputError(
@@ -868,6 +871,33 @@ def _parse_single_predicate(
                 f"line {line_no} column {col_name!r}: missing value after '=' in {token!r}"
             )
         return Eq(value=_parse_atomic_literal(rest, line_no, col_name))
+
+    return None
+
+
+def _parse_single_predicate(
+    text: str, line_no: int, col_name: str, *, allow_unbraced_comma: bool
+) -> CellPred:
+    token = text.strip()
+    if not token:
+        raise InputError(f"line {line_no} column {col_name!r}: empty predicate")
+
+    if token in ("*", "-") or token.lower() == "any":
+        return Wildcard()
+
+    if token.startswith("{") or token.endswith("}"):
+        return _parse_braced_one_of(token, line_no, col_name)
+
+    if "," in token:
+        if not allow_unbraced_comma:
+            raise InputError(
+                f"line {line_no} column {col_name!r}: wrap comma list in '{{...}}' when combining with 'and'/'&' in {token!r}"
+            )
+        return _parse_one_of_items(token.split(","), line_no, col_name, token)
+
+    op_pred = _parse_operator_predicate(token, line_no, col_name)
+    if op_pred is not None:
+        return op_pred
 
     range_match = _INT_RANGE_RE.fullmatch(token)
     if range_match is not None:
@@ -1016,6 +1046,75 @@ def _infer_column_domain(
     return EnumDomain(values=distinct_lits)
 
 
+def _normalize_bool_tri_pred(
+    pred: CellPred, domain: BoolDomain | TriDomain, line_no: int, col_name: str
+) -> CellPred:
+    allowed_lits = _BOOL_LITERALS if isinstance(domain, BoolDomain) else _TRI_LITERALS
+    kind = "bool" if isinstance(domain, BoolDomain) else "tri"
+    if isinstance(pred, (Eq, Neq)):
+        low = pred.value.lower()
+        if low not in allowed_lits:
+            raise InputError(
+                f"line {line_no} column {col_name!r}: invalid {kind} literal {pred.value!r}"
+            )
+        return Eq(value=low) if isinstance(pred, Eq) else Neq(value=low)
+    if isinstance(pred, OneOf):
+        normed: list[str] = []
+        for v in pred.values:
+            low = v.lower()
+            if low not in allowed_lits:
+                raise InputError(
+                    f"line {line_no} column {col_name!r}: invalid {kind} literal {v!r}"
+                )
+            normed.append(low)
+        return OneOf(values=tuple(normed))
+    raise InputError(
+        f"line {line_no} column {col_name!r}: integer predicate {pred!r} is invalid for {kind} column"
+    )
+
+
+def _normalize_int_pred(pred: CellPred, line_no: int, col_name: str) -> CellPred:
+    if isinstance(pred, (IntCmp, IntRange)):
+        return pred
+    if isinstance(pred, (Eq, Neq)):
+        if _INT_LITERAL_RE.fullmatch(pred.value) is None:
+            raise InputError(
+                f"line {line_no} column {col_name!r}: expected integer literal, got {pred.value!r}"
+            )
+        norm = str(int(pred.value))
+        return Eq(value=norm) if isinstance(pred, Eq) else Neq(value=norm)
+    if isinstance(pred, OneOf):
+        bad = [v for v in pred.values if _INT_LITERAL_RE.fullmatch(v) is None]
+        if bad:
+            raise InputError(
+                f"line {line_no} column {col_name!r}: expected integer literals in set, got {bad!r}"
+            )
+        return OneOf(values=tuple(str(int(v)) for v in pred.values))
+    raise AssertionError(f"unhandled integer predicate: {pred!r}")
+
+
+def _normalize_enum_pred(
+    pred: CellPred, domain: EnumDomain, line_no: int, col_name: str
+) -> CellPred:
+    allowed = set(domain.values)
+    if isinstance(pred, (Eq, Neq)):
+        if pred.value not in allowed:
+            raise InputError(
+                f"line {line_no} column {col_name!r}: value {pred.value!r} not in enum {domain.values!r}"
+            )
+        return pred
+    if isinstance(pred, OneOf):
+        bad = [v for v in pred.values if v not in allowed]
+        if bad:
+            raise InputError(
+                f"line {line_no} column {col_name!r}: values {bad!r} not in enum {domain.values!r}"
+            )
+        return pred
+    raise InputError(
+        f"line {line_no} column {col_name!r}: integer predicate {pred!r} is invalid for enum column"
+    )
+
+
 def _normalize_and_validate_pred(
     pred: CellPred, domain: Domain, line_no: int, col_name: str
 ) -> CellPred:
@@ -1029,70 +1128,11 @@ def _normalize_and_validate_pred(
             )
         )
     if isinstance(domain, (BoolDomain, TriDomain)):
-        allowed_lits = (
-            _BOOL_LITERALS if isinstance(domain, BoolDomain) else _TRI_LITERALS
-        )
-        kind = "bool" if isinstance(domain, BoolDomain) else "tri"
-        if isinstance(pred, (Eq, Neq)):
-            low = pred.value.lower()
-            if low not in allowed_lits:
-                raise InputError(
-                    f"line {line_no} column {col_name!r}: invalid {kind} literal {pred.value!r}"
-                )
-            return Eq(value=low) if isinstance(pred, Eq) else Neq(value=low)
-        if isinstance(pred, OneOf):
-            normed: list[str] = []
-            for v in pred.values:
-                low = v.lower()
-                if low not in allowed_lits:
-                    raise InputError(
-                        f"line {line_no} column {col_name!r}: invalid {kind} literal {v!r}"
-                    )
-                normed.append(low)
-            return OneOf(values=tuple(normed))
-        raise InputError(
-            f"line {line_no} column {col_name!r}: integer predicate {pred!r} is invalid for {kind} column"
-        )
+        return _normalize_bool_tri_pred(pred, domain, line_no, col_name)
     if isinstance(domain, IntDomain):
-        if isinstance(pred, (IntCmp, IntRange)):
-            return pred
-        if isinstance(pred, Eq):
-            if _INT_LITERAL_RE.fullmatch(pred.value) is None:
-                raise InputError(
-                    f"line {line_no} column {col_name!r}: expected integer literal, got {pred.value!r}"
-                )
-            return Eq(value=str(int(pred.value)))
-        if isinstance(pred, Neq):
-            if _INT_LITERAL_RE.fullmatch(pred.value) is None:
-                raise InputError(
-                    f"line {line_no} column {col_name!r}: expected integer literal, got {pred.value!r}"
-                )
-            return Neq(value=str(int(pred.value)))
-        if isinstance(pred, OneOf):
-            bad = [v for v in pred.values if _INT_LITERAL_RE.fullmatch(v) is None]
-            if bad:
-                raise InputError(
-                    f"line {line_no} column {col_name!r}: expected integer literals in set, got {bad!r}"
-                )
-            return OneOf(values=tuple(str(int(v)) for v in pred.values))
+        return _normalize_int_pred(pred, line_no, col_name)
     if isinstance(domain, EnumDomain):
-        allowed = set(domain.values)
-        if isinstance(pred, (Eq, Neq)):
-            if pred.value not in allowed:
-                raise InputError(
-                    f"line {line_no} column {col_name!r}: value {pred.value!r} not in enum {domain.values!r}"
-                )
-            return pred
-        if isinstance(pred, OneOf):
-            bad = [v for v in pred.values if v not in allowed]
-            if bad:
-                raise InputError(
-                    f"line {line_no} column {col_name!r}: values {bad!r} not in enum {domain.values!r}"
-                )
-            return pred
-        raise InputError(
-            f"line {line_no} column {col_name!r}: integer predicate {pred!r} is invalid for enum column"
-        )
+        return _normalize_enum_pred(pred, domain, line_no, col_name)
     raise AssertionError(f"unhandled domain: {domain!r}")
 
 
@@ -1753,17 +1793,48 @@ def _format_outputs(outputs: tuple[str, ...]) -> str:
     return ", ".join(outputs)
 
 
-def verify_table(
-    table: DecisionTable, *, timeout_ms: int = DEFAULT_TIMEOUT_MS
-) -> list[TableFinding]:
-    """Run Z3 satisfiability, policy, and completeness checks on one decision table."""
-    if timeout_ms < 1:
-        raise InputError(f"timeout_ms must be >= 1, got {timeout_ms}")
+@dataclass(frozen=True)
+class _Phase1Plan:
+    checks: list[_SmtCheck]
+    extra_defs: list[str]
+    gap_idx: int
+    guard_idx: int | None
+    first_start_idx: int | None
 
-    ctx = _compile_table_context(table)
+
+def _append_all_policy_guard(
+    table: DecisionTable,
+    phase1_checks: list[_SmtCheck],
+    extra_defs: list[str],
+) -> int | None:
+    groups: dict[tuple[str, ...], list[int]] = {}
+    for i, row in enumerate(table.rows):
+        groups.setdefault(row.outputs, []).append(i)
+    if len(groups) < 2:
+        return None
+    for g, row_idxs in enumerate(groups.values()):
+        grp_expr = (
+            f"_row_{row_idxs[0]}"
+            if len(row_idxs) == 1
+            else f"(or {' '.join(f'_row_{idx}' for idx in row_idxs)})"
+        )
+        extra_defs.append(f"(define-fun _grp_{g} () Bool {grp_expr})")
+    sum_terms = " ".join(f"(ite _grp_{g} 1 0)" for g in range(len(groups)))
+    guard_idx = len(phase1_checks)
+    phase1_checks.append(
+        _SmtCheck(
+            kind="all_guard",
+            label="all_guard",
+            line=table.header_line,
+            assertions=(f"(assert (>= (+ {sum_terms}) 2))",),
+        )
+    )
+    return guard_idx
+
+
+def _build_phase1_plan(table: DecisionTable) -> _Phase1Plan:
     n_rows = len(table.rows)
     extra_defs: list[str] = []
-
     phase1_checks: list[_SmtCheck] = [
         _SmtCheck(
             kind="row_sat",
@@ -1791,8 +1862,6 @@ def verify_table(
 
     guard_idx: int | None = None
     first_start_idx: int | None = None
-    all_group_count = 0
-
     if table.hit_policy == "unique" and n_rows >= 2:
         sum_terms = " ".join(f"(ite _row_{i} 1 0)" for i in range(n_rows))
         guard_idx = len(phase1_checks)
@@ -1817,37 +1886,21 @@ def verify_table(
                 )
             )
     elif table.hit_policy == "all" and n_rows >= 2:
-        groups: dict[tuple[str, ...], list[int]] = {}
-        for i, row in enumerate(table.rows):
-            groups.setdefault(row.outputs, []).append(i)
-        all_group_count = len(groups)
-        if all_group_count >= 2:
-            for g, row_idxs in enumerate(groups.values()):
-                grp_expr = (
-                    f"_row_{row_idxs[0]}"
-                    if len(row_idxs) == 1
-                    else f"(or {' '.join(f'_row_{idx}' for idx in row_idxs)})"
-                )
-                extra_defs.append(f"(define-fun _grp_{g} () Bool {grp_expr})")
-            sum_terms = " ".join(f"(ite _grp_{g} 1 0)" for g in range(all_group_count))
-            guard_idx = len(phase1_checks)
-            phase1_checks.append(
-                _SmtCheck(
-                    kind="all_guard",
-                    label="all_guard",
-                    line=table.header_line,
-                    assertions=(f"(assert (>= (+ {sum_terms}) 2))",),
-                )
-            )
+        guard_idx = _append_all_policy_guard(table, phase1_checks, extra_defs)
 
-    p1_results = _run_z3_batch(
-        ctx,
-        phase1_checks,
-        timeout_ms=timeout_ms,
+    return _Phase1Plan(
+        checks=phase1_checks,
         extra_defs=extra_defs,
-        include_get_value=False,
+        gap_idx=gap_idx,
+        guard_idx=guard_idx,
+        first_start_idx=first_start_idx,
     )
 
+
+def _collect_row_findings(
+    table: DecisionTable,
+    p1_results: Sequence[tuple[SmtVerdict, dict[str, str] | None]],
+) -> tuple[list[TableFinding], set[int], set[int]]:
     row_findings: list[TableFinding] = []
     unsat_rows: set[int] = set()
     unknown_rows: set[int] = set()
@@ -1875,132 +1928,132 @@ def verify_table(
                     witness=None,
                 )
             )
+    return row_findings, unsat_rows, unknown_rows
 
-    # Hold concrete or unresolved policy/gap slots so Phase 3 witness filling preserves exact ordering.
-    policy_slots: list[TableFinding | _PendingWitnessFinding] = []
-    if table.hit_policy == "first" and first_start_idx is not None:
-        for k in range(1, n_rows):
-            if k in unsat_rows or k in unknown_rows:
-                continue
-            verdict = p1_results[first_start_idx + (k - 1)][0]
-            if verdict == "unsat":
-                row_k = table.rows[k]
-                policy_slots.append(
-                    TableFinding(
-                        table_index=table.table_index,
-                        line=row_k.line,
-                        code="shadowed_row",
-                        message=f"row {row_k.row_num} is unreachable (shadowed by earlier rows)",
-                        witness=None,
-                    )
+
+def _collect_first_policy_slots(
+    table: DecisionTable,
+    p1_results: Sequence[tuple[SmtVerdict, dict[str, str] | None]],
+    first_start_idx: int,
+    unsat_rows: set[int],
+    unknown_rows: set[int],
+) -> list[TableFinding | _PendingWitnessFinding]:
+    slots: list[TableFinding | _PendingWitnessFinding] = []
+    for k in range(1, len(table.rows)):
+        if k in unsat_rows or k in unknown_rows:
+            continue
+        verdict = p1_results[first_start_idx + (k - 1)][0]
+        row_k = table.rows[k]
+        if verdict == "unsat":
+            slots.append(
+                TableFinding(
+                    table_index=table.table_index,
+                    line=row_k.line,
+                    code="shadowed_row",
+                    message=f"row {row_k.row_num} is unreachable (shadowed by earlier rows)",
+                    witness=None,
                 )
-            elif verdict == "unknown":
-                policy_slots.append(
-                    TableFinding(
-                        table_index=table.table_index,
-                        line=table.rows[k].line,
-                        code="unknown",
-                        message=f"reachability check for row {table.rows[k].row_num} returned unknown",
-                        witness=None,
-                    )
-                )
-    elif (
-        table.hit_policy in ("unique", "all")
-        and guard_idx is not None
-        and p1_results[guard_idx][0] in ("sat", "unknown")
-    ):
-        is_unique = table.hit_policy == "unique"
-        pairs = [
-            (i, j)
-            for i in range(n_rows)
-            if i not in unsat_rows
-            for j in range(i + 1, n_rows)
-            if j not in unsat_rows
-            and (is_unique or table.rows[i].outputs != table.rows[j].outputs)
-        ]
-        pair_checks = [
-            _SmtCheck(
-                kind="overlap" if is_unique else "conflicting_overlap",
-                label=f"pair_{i}_{j}",
-                line=table.rows[j].line,
-                assertions=(f"(assert (and _row_{i} _row_{j}))",),
             )
-            for i, j in pairs
-        ]
-        p2_results = _run_z3_batch(
-            ctx, pair_checks, timeout_ms=timeout_ms, include_get_value=False
-        )
-        for (i, j), check, (verdict, _) in zip(pairs, pair_checks, p2_results):
-            row_i = table.rows[i]
-            row_j = table.rows[j]
-            if verdict == "sat":
-                if is_unique:
-                    if row_i.outputs == row_j.outputs:
-                        detail = f"matching outputs ({_format_outputs(row_i.outputs)})"
-                    else:
-                        detail = (
-                            f"conflicting outputs ({_format_outputs(row_i.outputs)} "
-                            f"vs {_format_outputs(row_j.outputs)})"
-                        )
-                    msg = (
-                        f"rows {row_i.row_num} (line {row_i.line}) and "
-                        f"{row_j.row_num} (line {row_j.line}) overlap with {detail}"
-                    )
-                    code = "overlap"
-                    unk_msg = (
-                        f"overlap check for rows {row_i.row_num} and "
-                        f"{row_j.row_num} returned unknown"
-                    )
-                else:
-                    msg = (
-                        f"rows {row_i.row_num} (line {row_i.line}) and "
-                        f"{row_j.row_num} (line {row_j.line}) overlap with "
-                        f"conflicting outputs ({_format_outputs(row_i.outputs)} "
-                        f"vs {_format_outputs(row_j.outputs)})"
-                    )
-                    code = "conflicting_overlap"
-                    unk_msg = (
-                        f"conflicting overlap check for rows {row_i.row_num} and "
-                        f"{row_j.row_num} returned unknown"
-                    )
-                policy_slots.append(
-                    _PendingWitnessFinding(
-                        query=check,
-                        line=row_j.line,
-                        code=code,
-                        message=msg,
-                        unknown_message=unk_msg,
-                    )
+        elif verdict == "unknown":
+            slots.append(
+                TableFinding(
+                    table_index=table.table_index,
+                    line=row_k.line,
+                    code="unknown",
+                    message=f"reachability check for row {row_k.row_num} returned unknown",
+                    witness=None,
                 )
-            elif verdict == "unknown":
-                policy_slots.append(
-                    TableFinding(
-                        table_index=table.table_index,
-                        line=row_j.line,
-                        code="unknown",
-                        message=(
-                            f"overlap check for rows {row_i.row_num} and {row_j.row_num} returned unknown"
-                            if is_unique
-                            else f"conflicting overlap check for rows {row_i.row_num} and {row_j.row_num} returned unknown"
-                        ),
-                        witness=None,
-                    )
-                )
+            )
+    return slots
 
-    comp_slots: list[TableFinding | _PendingWitnessFinding] = []
-    comp_verdict = p1_results[gap_idx][0]
+
+def _collect_overlap_policy_slots(
+    ctx: _CompiledTable,
+    table: DecisionTable,
+    unsat_rows: set[int],
+    *,
+    timeout_ms: int,
+) -> list[TableFinding | _PendingWitnessFinding]:
+    is_unique = table.hit_policy == "unique"
+    n_rows = len(table.rows)
+    pairs = [
+        (i, j)
+        for i in range(n_rows)
+        if i not in unsat_rows
+        for j in range(i + 1, n_rows)
+        if j not in unsat_rows
+        and (is_unique or table.rows[i].outputs != table.rows[j].outputs)
+    ]
+    pair_checks = [
+        _SmtCheck(
+            kind="overlap" if is_unique else "conflicting_overlap",
+            label=f"pair_{i}_{j}",
+            line=table.rows[j].line,
+            assertions=(f"(assert (and _row_{i} _row_{j}))",),
+        )
+        for i, j in pairs
+    ]
+    p2_results = _run_z3_batch(
+        ctx, pair_checks, timeout_ms=timeout_ms, include_get_value=False
+    )
+    slots: list[TableFinding | _PendingWitnessFinding] = []
+    code = "overlap" if is_unique else "conflicting_overlap"
+    kind_label = "overlap" if is_unique else "conflicting overlap"
+    for (i, j), check, (verdict, _) in zip(pairs, pair_checks, p2_results, strict=True):
+        row_i = table.rows[i]
+        row_j = table.rows[j]
+        unk_msg = f"{kind_label} check for rows {row_i.row_num} and {row_j.row_num} returned unknown"
+        if verdict == "sat":
+            if is_unique and row_i.outputs == row_j.outputs:
+                detail = f"matching outputs ({_format_outputs(row_i.outputs)})"
+            else:
+                detail = (
+                    f"conflicting outputs ({_format_outputs(row_i.outputs)} "
+                    f"vs {_format_outputs(row_j.outputs)})"
+                )
+            msg = (
+                f"rows {row_i.row_num} (line {row_i.line}) and "
+                f"{row_j.row_num} (line {row_j.line}) overlap with {detail}"
+            )
+            slots.append(
+                _PendingWitnessFinding(
+                    query=check,
+                    line=row_j.line,
+                    code=code,
+                    message=msg,
+                    unknown_message=unk_msg,
+                )
+            )
+        elif verdict == "unknown":
+            slots.append(
+                TableFinding(
+                    table_index=table.table_index,
+                    line=row_j.line,
+                    code="unknown",
+                    message=unk_msg,
+                    witness=None,
+                )
+            )
+    return slots
+
+
+def _collect_gap_slots(
+    table: DecisionTable,
+    gap_check: _SmtCheck,
+    comp_verdict: SmtVerdict,
+) -> list[TableFinding | _PendingWitnessFinding]:
     if comp_verdict == "sat":
-        comp_slots.append(
+        return [
             _PendingWitnessFinding(
-                query=phase1_checks[gap_idx],
+                query=gap_check,
                 line=table.header_line,
                 code="gap",
                 message="table does not cover full input domain (completeness gap)",
                 unknown_message="completeness check returned unknown",
             )
-        )
-    elif comp_verdict == "unknown":
-        comp_slots.append(
+        ]
+    if comp_verdict == "unknown":
+        return [
             TableFinding(
                 table_index=table.table_index,
                 line=table.header_line,
@@ -2008,12 +2061,19 @@ def verify_table(
                 message="completeness check returned unknown",
                 witness=None,
             )
-        )
+        ]
+    return []
 
+
+def _resolve_pending_witnesses(
+    ctx: _CompiledTable,
+    table: DecisionTable,
+    ordered_slots: Sequence[TableFinding | _PendingWitnessFinding],
+    *,
+    timeout_ms: int,
+) -> list[TableFinding]:
     pending = [
-        slot
-        for slot in (*policy_slots, *comp_slots)
-        if isinstance(slot, _PendingWitnessFinding)
+        slot for slot in ordered_slots if isinstance(slot, _PendingWitnessFinding)
     ]
     resolved_pending: dict[int, TableFinding] = {}
     if pending:
@@ -2023,7 +2083,7 @@ def verify_table(
             timeout_ms=timeout_ms,
             include_get_value=True,
         )
-        for slot, (w_verdict, w_dict) in zip(pending, p3_results):
+        for slot, (w_verdict, w_dict) in zip(pending, p3_results, strict=True):
             if w_verdict == "unknown":
                 resolved_pending[id(slot)] = TableFinding(
                     table_index=table.table_index,
@@ -2045,13 +2105,52 @@ def verify_table(
                     witness=w_dict,
                 )
 
-    final_findings = list(row_findings)
-    for entry in (*policy_slots, *comp_slots):
-        if isinstance(entry, TableFinding):
-            final_findings.append(entry)
-        else:
-            final_findings.append(resolved_pending[id(entry)])
-    return final_findings
+    return [
+        entry if isinstance(entry, TableFinding) else resolved_pending[id(entry)]
+        for entry in ordered_slots
+    ]
+
+
+def verify_table(
+    table: DecisionTable, *, timeout_ms: int = DEFAULT_TIMEOUT_MS
+) -> list[TableFinding]:
+    """Run Z3 satisfiability, policy, and completeness checks on one decision table."""
+    if timeout_ms < 1:
+        raise InputError(f"timeout_ms must be >= 1, got {timeout_ms}")
+
+    ctx = _compile_table_context(table)
+    plan = _build_phase1_plan(table)
+    p1_results = _run_z3_batch(
+        ctx,
+        plan.checks,
+        timeout_ms=timeout_ms,
+        extra_defs=plan.extra_defs,
+        include_get_value=False,
+    )
+
+    row_findings, unsat_rows, unknown_rows = _collect_row_findings(table, p1_results)
+
+    policy_slots: list[TableFinding | _PendingWitnessFinding] = []
+    if table.hit_policy == "first" and plan.first_start_idx is not None:
+        policy_slots = _collect_first_policy_slots(
+            table, p1_results, plan.first_start_idx, unsat_rows, unknown_rows
+        )
+    elif (
+        table.hit_policy in ("unique", "all")
+        and plan.guard_idx is not None
+        and p1_results[plan.guard_idx][0] in ("sat", "unknown")
+    ):
+        policy_slots = _collect_overlap_policy_slots(
+            ctx, table, unsat_rows, timeout_ms=timeout_ms
+        )
+
+    comp_slots = _collect_gap_slots(
+        table, plan.checks[plan.gap_idx], p1_results[plan.gap_idx][0]
+    )
+    resolved_slots = _resolve_pending_witnesses(
+        ctx, table, (*policy_slots, *comp_slots), timeout_ms=timeout_ms
+    )
+    return [*row_findings, *resolved_slots]
 
 
 def _format_domain(domain: Domain) -> str:

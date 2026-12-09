@@ -87,12 +87,8 @@ def read_json(path: Path) -> dict[str, Any]:
         raise ConfigError(f"invalid JSON document: {path}") from error
 
 
-def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str] | None]:
-    if type(catalog.get("version")) is not int or catalog["version"] != 1:
-        raise ConfigError("catalog.version must be 1")
-    if catalog.get("runtime") not in RUNTIMES:
-        raise ConfigError(f"catalog.runtime must be one of: {', '.join(RUNTIMES)}")
-    observed_at = nonempty(catalog.get("observed_at"), "catalog.observed_at")
+def _validate_observed_at(raw_value: Any) -> None:
+    observed_at = nonempty(raw_value, "catalog.observed_at")
     try:
         if (
             re.fullmatch(
@@ -111,18 +107,54 @@ def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str] | None]:
         raise ConfigError(
             "catalog.observed_at must be a timezone-aware RFC3339 timestamp"
         ) from error
+
+
+def _catalog_model_entry(entry: Any, runtime: str) -> tuple[str, set[str] | None]:
+    record = mapping(entry, "catalog model")
+    selector = nonempty(record.get("selector"), "model.selector")
+    reasoning_effort_unsupported = record.get("reasoning_effort_unsupported", False)
+    if (
+        "reasoning_effort_unsupported" in record
+        and type(reasoning_effort_unsupported) is not bool
+    ):
+        raise ConfigError(
+            f"model {selector!r} reasoning_effort_unsupported must be a boolean"
+        )
+    if reasoning_effort_unsupported is True:
+        if runtime != "antigravity":
+            raise ConfigError(
+                f"model {selector!r}: only tier-only runtimes such as antigravity may set reasoning_effort_unsupported"
+            )
+        if (
+            "supported_reasoning_efforts" in record
+            and record["supported_reasoning_efforts"] != []
+        ):
+            raise ConfigError(
+                f"model {selector!r} cannot combine reasoning_effort_unsupported with supported_reasoning_efforts"
+            )
+        return selector, None
+    efforts = record.get("supported_reasoning_efforts")
+    if not isinstance(efforts, list):
+        raise ConfigError(
+            f"model {selector!r} needs explicit supported_reasoning_efforts"
+        )
+    return selector, {nonempty(effort, "reasoning effort") for effort in efforts}
+
+
+def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str] | None]:
+    if type(catalog.get("version")) is not int or catalog["version"] != 1:
+        raise ConfigError("catalog.version must be 1")
+    runtime = catalog.get("runtime")
+    if not isinstance(runtime, str) or runtime not in RUNTIMES:
+        raise ConfigError(f"catalog.runtime must be one of: {', '.join(RUNTIMES)}")
+    _validate_observed_at(catalog.get("observed_at"))
     provenance = nonempty(catalog.get("provenance"), "catalog.provenance")
     if provenance not in ("codex-app-server", "user-confirmed"):
         raise ConfigError(
             "catalog.provenance must be codex-app-server or user-confirmed"
         )
-    if (
-        catalog["runtime"] in ("claude-code", "antigravity")
-        and provenance != "user-confirmed"
-    ):
-        runtime_label = (
-            "Claude" if catalog["runtime"] == "claude-code" else "Antigravity"
-        )
+    if runtime in ("claude-code", "antigravity") and provenance != "user-confirmed":
+        runtime_label = "Claude" if runtime == "claude-code" else "Antigravity"
         raise ConfigError(
             f"{runtime_label} catalogs must be user-confirmed in the target runtime"
         )
@@ -131,37 +163,7 @@ def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str] | None]:
         raise ConfigError("catalog.models must be a nonempty list")
     result: dict[str, set[str] | None] = {}
     for entry in models:
-        record = mapping(entry, "catalog model")
-        selector = nonempty(record.get("selector"), "model.selector")
-        reasoning_effort_unsupported = record.get("reasoning_effort_unsupported", False)
-        if (
-            "reasoning_effort_unsupported" in record
-            and type(reasoning_effort_unsupported) is not bool
-        ):
-            raise ConfigError(
-                f"model {selector!r} reasoning_effort_unsupported must be a boolean"
-            )
-        supported: set[str] | None
-        if reasoning_effort_unsupported is True:
-            if catalog["runtime"] != "antigravity":
-                raise ConfigError(
-                    f"model {selector!r}: only tier-only runtimes such as antigravity may set reasoning_effort_unsupported"
-                )
-            if (
-                "supported_reasoning_efforts" in record
-                and record["supported_reasoning_efforts"] != []
-            ):
-                raise ConfigError(
-                    f"model {selector!r} cannot combine reasoning_effort_unsupported with supported_reasoning_efforts"
-                )
-            supported = None
-        else:
-            efforts = record.get("supported_reasoning_efforts")
-            if not isinstance(efforts, list):
-                raise ConfigError(
-                    f"model {selector!r} needs explicit supported_reasoning_efforts"
-                )
-            supported = {nonempty(effort, "reasoning effort") for effort in efforts}
+        selector, supported = _catalog_model_entry(entry, runtime)
         if selector in result:
             raise ConfigError(f"duplicate catalog selector: {selector!r}")
         result[selector] = supported
