@@ -1942,6 +1942,7 @@ def _check_repo_grounding(
 ) -> list[Finding]:
     findings: list[Finding] = []
     ref_cache: dict[str, str | None] = {}
+    contract_cache: dict[str, str | None] = {}
     for doc in docs:
         if doc.based_on_ref is not None:
             ref = doc.based_on_ref
@@ -1958,7 +1959,11 @@ def _check_repo_grounding(
                 )
         if doc.doc_type == "api-contract":
             for raw_path in doc.contract_paths:
-                err = _validate_contract_path(raw_path, resolved_root)
+                if raw_path not in contract_cache:
+                    contract_cache[raw_path] = _validate_contract_path(
+                        raw_path, resolved_root
+                    )
+                err = contract_cache[raw_path]
                 if err is not None:
                     findings.append(
                         Finding(

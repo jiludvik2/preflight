@@ -602,11 +602,15 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 | false | no |
 """
         table = check_decision_table.parse_tables(doc_text)[0]
-        fake_unknown = subprocess.CompletedProcess(
-            args=["z3"], returncode=0, stdout="unknown\n", stderr=""
-        )
+
+        def fake_unknown(cmd, *, input, text, capture_output, check):
+            count = input.count("(check-sat)")
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=0, stdout="unknown\n" * count, stderr=""
+            )
+
         with patch.object(
-            check_decision_table.subprocess, "run", return_value=fake_unknown
+            check_decision_table.subprocess, "run", side_effect=fake_unknown
         ):
             findings = check_decision_table.verify_table(table)
         self.assertTrue(findings)
@@ -722,33 +726,44 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 | true | != false | >= -5 | 01 | allow |
 | true | * | < 0 | 01 | block |
 """
+
+        def run_batch_fake(resolver):
+            def _runner(cmd, *, input, text, capture_output, check):
+                self.assertEqual("z3", cmd[0])
+                out: list[str] = []
+                for block in input.split("(push 1)\n")[1:]:
+                    assert_lines = [
+                        ln for ln in block.splitlines() if ln.startswith("(assert ")
+                    ]
+                    self.assertEqual(1, len(assert_lines))
+                    out.append(resolver(assert_lines[0], "(get-value " in block))
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="\n".join(out) + "\n", stderr=""
+                )
+
+            return _runner
+
         table_unique = check_decision_table.parse_tables(table_text)[0]
 
-        def fake_unique(cmd, *, input, text, capture_output, check):
-            self.assertEqual("z3", cmd[0])
-            assertions = [
-                line for line in input.splitlines() if line.startswith("(assert ")
-            ][2:]
-            query = assertions[-1]
-            wants_witness = "(get-value " in input
+        def resolve_unique(query: str, wants_witness: bool) -> str:
             if query.startswith("(assert (not "):
-                stdout = (
-                    "sat\n((c_0_flag false) (c_1_state tri_true) (c_2_temp 4) (c_3_code e_3_1_02))\n"
+                return (
+                    "sat\n((c_0_flag false) (c_1_state tri_true) (c_2_temp 4) (c_3_code e_3_1_02))"
                     if wants_witness
-                    else "sat\n"
+                    else "sat"
                 )
-                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
-            if query.startswith("(assert (and (and "):
-                stdout = (
-                    "sat\n((c_0_flag true) (c_1_state tri_unknown) (c_2_temp (- 5)) (c_3_code e_3_0_01))\n"
+            if query == "(assert (and _row_0 _row_1))":
+                return (
+                    "sat\n((c_0_flag true) (c_1_state tri_unknown) (c_2_temp (- 5)) (c_3_code e_3_0_01))"
                     if wants_witness
-                    else "sat\n"
+                    else "sat"
                 )
-                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
+            return "sat"
 
         with patch.object(
-            check_decision_table.subprocess, "run", side_effect=fake_unique
+            check_decision_table.subprocess,
+            "run",
+            side_effect=run_batch_fake(resolve_unique),
         ):
             unique_findings = check_decision_table.verify_table(table_unique)
 
@@ -764,28 +779,18 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 
         first_text = table_text.replace("hit_policy=unique", "hit_policy=first")
         table_first = check_decision_table.parse_tables(first_text)[0]
-        ctx_first = check_decision_table._compile_table_context(table_first)
 
-        def fake_first(cmd, *, input, text, capture_output, check):
-            assertions = [
-                line for line in input.splitlines() if line.startswith("(assert ")
-            ][2:]
-            query = assertions[-1]
-            if query == f"(assert {ctx_first.row_exprs[0]})":
-                return subprocess.CompletedProcess(cmd, 0, stdout="unsat\n", stderr="")
-            if query == f"(assert {ctx_first.row_exprs[1]})":
-                return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
-            if (
-                query
-                == f"(assert (and {ctx_first.row_exprs[1]} (not {ctx_first.row_exprs[0]})))"
-            ):
-                return subprocess.CompletedProcess(cmd, 0, stdout="unsat\n", stderr="")
+        def resolve_first(query: str, _wants_witness: bool) -> str:
+            if query in ("(assert _row_0)", "(assert (and _row_1 (not _prefix_0)))"):
+                return "unsat"
             if query.startswith("(assert (not "):
-                return subprocess.CompletedProcess(cmd, 0, stdout="unsat\n", stderr="")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
+                return "unsat"
+            return "sat"
 
         with patch.object(
-            check_decision_table.subprocess, "run", side_effect=fake_first
+            check_decision_table.subprocess,
+            "run",
+            side_effect=run_batch_fake(resolve_first),
         ):
             first_findings = check_decision_table.verify_table(table_first)
 
@@ -796,23 +801,22 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         all_text = table_text.replace("hit_policy=unique", "hit_policy=all")
         table_all = check_decision_table.parse_tables(all_text)[0]
 
-        def fake_all(cmd, *, input, text, capture_output, check):
-            assertions = [
-                line for line in input.splitlines() if line.startswith("(assert ")
-            ][2:]
-            query = assertions[-1]
+        def resolve_all(query: str, wants_witness: bool) -> str:
             if query.startswith("(assert (not "):
-                return subprocess.CompletedProcess(cmd, 0, stdout="unsat\n", stderr="")
-            if query.startswith("(assert (and (and "):
-                stdout = (
-                    "sat\n((c_0_flag true) (c_1_state tri_unknown) (c_2_temp (- 3)) (c_3_code e_3_0_01))\n"
-                    if "(get-value " in input
-                    else "sat\n"
+                return "unsat"
+            if query == "(assert (and _row_0 _row_1))":
+                return (
+                    "sat\n((c_0_flag true) (c_1_state tri_unknown) (c_2_temp (- 3)) (c_3_code e_3_0_01))"
+                    if wants_witness
+                    else "sat"
                 )
-                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
-            return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
+            return "sat"
 
-        with patch.object(check_decision_table.subprocess, "run", side_effect=fake_all):
+        with patch.object(
+            check_decision_table.subprocess,
+            "run",
+            side_effect=run_batch_fake(resolve_all),
+        ):
             all_findings = check_decision_table.verify_table(table_all)
 
         self.assertEqual(["conflicting_overlap"], [f.code for f in all_findings])
@@ -820,6 +824,77 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             {"flag": "true", "state": "unknown", "temp": "-3", "code": "01"},
             all_findings[0].witness,
         )
+
+    def test_batched_z3_uses_single_subprocess_for_clean_table_and_fails_on_truncation(
+        self,
+    ):
+        clean_rows = "\n".join(f"| {i * 2}..{i * 2 + 1} | t{i} |" for i in range(12))
+        clean_doc = (
+            "<!-- decision-table: hit_policy=unique; inputs=x:int(0..23); outputs=out -->\n\n"
+            f"| x | out |\n| --- | --- |\n{clean_rows}\n"
+        )
+        clean_table = check_decision_table.parse_tables(clean_doc)[0]
+
+        def fake_clean(cmd, *, input, text, capture_output, check):
+            answers = [
+                "sat" if "(assert _row_" in block else "unsat"
+                for block in input.split("(push 1)\n")[1:]
+            ]
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="\n".join(answers) + "\n", stderr=""
+            )
+
+        with patch.object(
+            check_decision_table.subprocess, "run", side_effect=fake_clean
+        ) as mock_clean:
+            self.assertEqual([], check_decision_table.verify_table(clean_table))
+        self.assertEqual(1, mock_clean.call_count)
+
+        def fake_truncated(cmd, *, input, text, capture_output, check):
+            return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
+
+        with patch.object(
+            check_decision_table.subprocess, "run", side_effect=fake_truncated
+        ):
+            with self.assertRaises(check_decision_table.SolverError):
+                check_decision_table.verify_table(clean_table)
+
+    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
+    def test_batched_live_z3_invocation_bounds(self):
+        clean_rows = "\n".join(
+            f"| {i * 10}..{i * 10 + 9} | true | b{i}t |\n| {i * 10}..{i * 10 + 9} | false | b{i}f |"
+            for i in range(6)
+        )
+        clean_doc = (
+            "<!-- decision-table: hit_policy=unique; inputs=x:int(0..59), flag:bool; outputs=out -->\n\n"
+            f"| x | flag | out |\n| --- | --- | --- |\n{clean_rows}\n"
+        )
+        clean_table = check_decision_table.parse_tables(clean_doc)[0]
+        real_run = subprocess.run
+
+        with patch.object(
+            check_decision_table.subprocess, "run", wraps=real_run
+        ) as spy_clean:
+            findings = check_decision_table.verify_table(clean_table)
+        self.assertEqual([], findings)
+        self.assertEqual(1, spy_clean.call_count)
+
+        conflict_doc = """
+<!-- decision-table: hit_policy=unique; inputs=x:int(0..10), flag:bool; outputs=out -->
+
+| x | flag | out |
+| --- | --- | --- |
+| <= 5 | * | a |
+| >= 4 | true | b |
+| < 9 | false | a |
+"""
+        conflict_table = check_decision_table.parse_tables(conflict_doc)[0]
+        with patch.object(
+            check_decision_table.subprocess, "run", wraps=real_run
+        ) as spy_conflict:
+            conflict_findings = check_decision_table.verify_table(conflict_table)
+        self.assertLessEqual(spy_conflict.call_count, 3)
+        self.assertEqual({"overlap", "gap"}, {f.code for f in conflict_findings})
 
     @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
     def test_cli_overrides_non_last_outputs_case_enum_and_text_output(self):

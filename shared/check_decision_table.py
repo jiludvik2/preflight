@@ -1398,17 +1398,50 @@ def _compile_table_context(table: DecisionTable) -> _CompiledTable:
     )
 
 
-def _format_smt_script(
-    ctx: _CompiledTable, assertions: Sequence[str], *, include_get_value: bool
+@dataclass(frozen=True)
+class _PendingWitnessFinding:
+    query: _SmtCheck
+    line: int | None
+    code: str
+    message: str
+    unknown_message: str
+
+
+def _first_prefix_defs(n_rows: int) -> tuple[str, ...]:
+    if n_rows < 2:
+        return ()
+    defs = ["(define-fun _prefix_0 () Bool _row_0)"]
+    for k in range(1, n_rows - 1):
+        defs.append(f"(define-fun _prefix_{k} () Bool (or _prefix_{k - 1} _row_{k}))")
+    return tuple(defs)
+
+
+def _format_smt_batch(
+    ctx: _CompiledTable,
+    checks: Sequence[_SmtCheck],
+    *,
+    timeout_ms: int | None = None,
+    extra_defs: Sequence[str] = (),
+    include_get_value: bool = False,
+    include_labels: bool = False,
 ) -> str:
-    lines: list[str] = [
-        *ctx.preamble,
-        *ctx.domain_assertions,
-        *assertions,
-        "(check-sat)",
-    ]
-    if include_get_value:
-        lines.append(f"(get-value ({' '.join(ctx.col_vars)}))")
+    lines: list[str] = []
+    if timeout_ms is not None:
+        lines.append(f"(set-option :timeout {timeout_ms})")
+    lines.extend(ctx.preamble)
+    lines.extend(ctx.domain_assertions)
+    for i, expr in enumerate(ctx.row_exprs):
+        lines.append(f"(define-fun _row_{i} () Bool {expr})")
+    lines.extend(extra_defs)
+    for check in checks:
+        if include_labels and check.label:
+            lines.append(f"; {check.label}")
+        lines.append("(push 1)")
+        lines.extend(check.assertions)
+        lines.append("(check-sat)")
+        if include_get_value:
+            lines.append(f"(get-value ({' '.join(ctx.col_vars)}))")
+        lines.append("(pop 1)")
     return "\n".join(lines) + "\n"
 
 
@@ -1421,7 +1454,7 @@ def _build_all_checks(ctx: _CompiledTable) -> list[_SmtCheck]:
                 kind="row_sat",
                 label=f"table {table.table_index} row {row.row_num} premise sat",
                 line=row.line,
-                assertions=(f"(assert {ctx.row_exprs[i]})",),
+                assertions=(f"(assert _row_{i})",),
             )
         )
 
@@ -1437,15 +1470,11 @@ def _build_all_checks(ctx: _CompiledTable) -> list[_SmtCheck]:
                             f"and {table.rows[j].row_num} overlap"
                         ),
                         line=table.rows[j].line,
-                        assertions=(
-                            f"(assert (and {ctx.row_exprs[i]} {ctx.row_exprs[j]}))",
-                        ),
+                        assertions=(f"(assert (and _row_{i} _row_{j}))",),
                     )
                 )
     elif table.hit_policy == "first":
         for k in range(1, n_rows):
-            prior = " ".join(ctx.row_exprs[:k])
-            prior_disj = ctx.row_exprs[0] if k == 1 else f"(or {prior})"
             checks.append(
                 _SmtCheck(
                     kind="shadowed_row",
@@ -1453,9 +1482,7 @@ def _build_all_checks(ctx: _CompiledTable) -> list[_SmtCheck]:
                         f"table {table.table_index} row {table.rows[k].row_num} reachability"
                     ),
                     line=table.rows[k].line,
-                    assertions=(
-                        f"(assert (and {ctx.row_exprs[k]} (not {prior_disj})))",
-                    ),
+                    assertions=(f"(assert (and _row_{k} (not _prefix_{k - 1})))",),
                 )
             )
     elif table.hit_policy == "all":
@@ -1471,13 +1498,15 @@ def _build_all_checks(ctx: _CompiledTable) -> list[_SmtCheck]:
                             f"and {table.rows[j].row_num} conflicting overlap"
                         ),
                         line=table.rows[j].line,
-                        assertions=(
-                            f"(assert (and {ctx.row_exprs[i]} {ctx.row_exprs[j]}))",
-                        ),
+                        assertions=(f"(assert (and _row_{i} _row_{j}))",),
                     )
                 )
 
-    all_disj = ctx.row_exprs[0] if n_rows == 1 else f"(or {' '.join(ctx.row_exprs)})"
+    all_disj = (
+        "_row_0"
+        if n_rows == 1
+        else f"(or {' '.join(f'_row_{i}' for i in range(n_rows))})"
+    )
     checks.append(
         _SmtCheck(
             kind="gap",
@@ -1494,9 +1523,19 @@ def emit_smt2(tables: Sequence[DecisionTable]) -> str:
     sections: list[str] = []
     for table in tables:
         ctx = _compile_table_context(table)
-        for check in _build_all_checks(ctx):
-            body = _format_smt_script(ctx, check.assertions, include_get_value=False)
-            sections.append(f"; {check.label}\n{body}")
+        extra_defs = (
+            _first_prefix_defs(len(table.rows)) if table.hit_policy == "first" else ()
+        )
+        checks = _build_all_checks(ctx)
+        sections.append(
+            _format_smt_batch(
+                ctx,
+                checks,
+                extra_defs=extra_defs,
+                include_get_value=False,
+                include_labels=True,
+            )
+        )
     return "\n(reset)\n\n".join(sections)
 
 
@@ -1631,12 +1670,59 @@ def _decode_witness(value_expr: Any, ctx: _CompiledTable) -> dict[str, str]:
     return {name: witness[name] for name in expected_cols}
 
 
-def _run_z3_query(
-    smt: str, *, timeout_ms: int, expect_witness: bool
-) -> tuple[SmtVerdict, Any | None]:
+def _parse_batch_results(
+    exprs: Sequence[Any],
+    expected_count: int,
+    ctx: _CompiledTable,
+    *,
+    include_get_value: bool,
+) -> list[tuple[SmtVerdict, dict[str, str] | None]]:
+    idx = 0
+    results: list[tuple[SmtVerdict, dict[str, str] | None]] = []
+    for _ in range(expected_count):
+        if idx >= len(exprs):
+            raise SolverError(
+                f"expected {expected_count} z3 verdicts, got {len(results)}"
+            )
+        verdict_raw = exprs[idx]
+        idx += 1
+        if verdict_raw not in ("sat", "unsat", "unknown"):
+            raise SolverError(f"unexpected z3 verdict {verdict_raw!r}")
+        verdict: SmtVerdict = verdict_raw
+        witness: dict[str, str] | None = None
+        if include_get_value and verdict == "sat":
+            if idx >= len(exprs):
+                raise SolverError(
+                    "expected (get-value ...) output after sat, got end of output"
+                )
+            witness = _decode_witness(exprs[idx], ctx)
+            idx += 1
+        results.append((verdict, witness))
+    if idx != len(exprs):
+        raise SolverError(f"unexpected extra S-expressions from z3: {exprs[idx:]!r}")
+    return results
+
+
+def _run_z3_batch(
+    ctx: _CompiledTable,
+    checks: Sequence[_SmtCheck],
+    *,
+    timeout_ms: int,
+    extra_defs: Sequence[str] = (),
+    include_get_value: bool = False,
+) -> list[tuple[SmtVerdict, dict[str, str] | None]]:
+    if not checks:
+        return []
+    smt = _format_smt_batch(
+        ctx,
+        checks,
+        timeout_ms=timeout_ms,
+        extra_defs=extra_defs,
+        include_get_value=include_get_value,
+    )
     try:
         proc = subprocess.run(
-            ["z3", "-smt2", f"-t:{timeout_ms}", "-in"],
+            ["z3", "-smt2", "-in"],
             input=smt,
             text=True,
             capture_output=True,
@@ -1658,47 +1744,9 @@ def _run_z3_query(
     exprs = _parse_sexprs(proc.stdout)
     if not exprs:
         raise SolverError("z3 returned empty output")
-    verdict_raw = exprs[0]
-    if verdict_raw not in ("sat", "unsat", "unknown"):
-        raise SolverError(f"unexpected z3 verdict {verdict_raw!r}")
-    verdict: SmtVerdict = verdict_raw
-
-    if expect_witness:
-        if verdict == "sat":
-            if len(exprs) != 2:
-                raise SolverError(
-                    f"expected (get-value ...) output after sat, got {len(exprs)} S-expressions"
-                )
-            return verdict, exprs[1]
-        return verdict, None
-
-    if len(exprs) != 1:
-        raise SolverError(f"unexpected extra S-expressions from z3: {exprs[1:]!r}")
-    return verdict, None
-
-
-def _check_query_with_optional_witness(
-    ctx: _CompiledTable,
-    assertions: Sequence[str],
-    *,
-    timeout_ms: int,
-    witness_on_sat: bool,
-) -> tuple[SmtVerdict, dict[str, str] | None]:
-    smt = _format_smt_script(ctx, assertions, include_get_value=False)
-    verdict, _ = _run_z3_query(smt, timeout_ms=timeout_ms, expect_witness=False)
-    if verdict == "sat" and witness_on_sat:
-        smt_model = _format_smt_script(ctx, assertions, include_get_value=True)
-        model_verdict, value_expr = _run_z3_query(
-            smt_model, timeout_ms=timeout_ms, expect_witness=True
-        )
-        if model_verdict == "unknown":
-            return "unknown", None
-        if model_verdict != "sat" or value_expr is None:
-            raise SolverError(
-                f"z3 returned {model_verdict!r} while retrieving witness model"
-            )
-        return "sat", _decode_witness(value_expr, ctx)
-    return verdict, None
+    return _parse_batch_results(
+        exprs, len(checks), ctx, include_get_value=include_get_value
+    )
 
 
 def _format_outputs(outputs: tuple[str, ...]) -> str:
@@ -1713,20 +1761,101 @@ def verify_table(
         raise InputError(f"timeout_ms must be >= 1, got {timeout_ms}")
 
     ctx = _compile_table_context(table)
-    findings: list[TableFinding] = []
+    n_rows = len(table.rows)
+    extra_defs: list[str] = []
+
+    phase1_checks: list[_SmtCheck] = [
+        _SmtCheck(
+            kind="row_sat",
+            label=f"row_{i}",
+            line=row.line,
+            assertions=(f"(assert _row_{i})",),
+        )
+        for i, row in enumerate(table.rows)
+    ]
+
+    all_disj = (
+        "_row_0"
+        if n_rows == 1
+        else f"(or {' '.join(f'_row_{i}' for i in range(n_rows))})"
+    )
+    gap_idx = len(phase1_checks)
+    phase1_checks.append(
+        _SmtCheck(
+            kind="gap",
+            label="gap",
+            line=table.header_line,
+            assertions=(f"(assert (not {all_disj}))",),
+        )
+    )
+
+    guard_idx: int | None = None
+    first_start_idx: int | None = None
+    all_group_count = 0
+
+    if table.hit_policy == "unique" and n_rows >= 2:
+        sum_terms = " ".join(f"(ite _row_{i} 1 0)" for i in range(n_rows))
+        guard_idx = len(phase1_checks)
+        phase1_checks.append(
+            _SmtCheck(
+                kind="unique_guard",
+                label="unique_guard",
+                line=table.header_line,
+                assertions=(f"(assert (>= (+ {sum_terms}) 2))",),
+            )
+        )
+    elif table.hit_policy == "first" and n_rows >= 2:
+        extra_defs.extend(_first_prefix_defs(n_rows))
+        first_start_idx = len(phase1_checks)
+        for k in range(1, n_rows):
+            phase1_checks.append(
+                _SmtCheck(
+                    kind="shadowed_row",
+                    label=f"shadowed_{k}",
+                    line=table.rows[k].line,
+                    assertions=(f"(assert (and _row_{k} (not _prefix_{k - 1})))",),
+                )
+            )
+    elif table.hit_policy == "all" and n_rows >= 2:
+        groups: dict[tuple[str, ...], list[int]] = {}
+        for i, row in enumerate(table.rows):
+            groups.setdefault(row.outputs, []).append(i)
+        all_group_count = len(groups)
+        if all_group_count >= 2:
+            for g, row_idxs in enumerate(groups.values()):
+                grp_expr = (
+                    f"_row_{row_idxs[0]}"
+                    if len(row_idxs) == 1
+                    else f"(or {' '.join(f'_row_{idx}' for idx in row_idxs)})"
+                )
+                extra_defs.append(f"(define-fun _grp_{g} () Bool {grp_expr})")
+            sum_terms = " ".join(f"(ite _grp_{g} 1 0)" for g in range(all_group_count))
+            guard_idx = len(phase1_checks)
+            phase1_checks.append(
+                _SmtCheck(
+                    kind="all_guard",
+                    label="all_guard",
+                    line=table.header_line,
+                    assertions=(f"(assert (>= (+ {sum_terms}) 2))",),
+                )
+            )
+
+    p1_results = _run_z3_batch(
+        ctx,
+        phase1_checks,
+        timeout_ms=timeout_ms,
+        extra_defs=extra_defs,
+        include_get_value=False,
+    )
+
+    row_findings: list[TableFinding] = []
     unsat_rows: set[int] = set()
     unknown_rows: set[int] = set()
-
     for i, row in enumerate(table.rows):
-        verdict, _ = _check_query_with_optional_witness(
-            ctx,
-            (f"(assert {ctx.row_exprs[i]})",),
-            timeout_ms=timeout_ms,
-            witness_on_sat=False,
-        )
+        verdict = p1_results[i][0]
         if verdict == "unsat":
             unsat_rows.add(i)
-            findings.append(
+            row_findings.append(
                 TableFinding(
                     table_index=table.table_index,
                     line=row.line,
@@ -1737,7 +1866,7 @@ def verify_table(
             )
         elif verdict == "unknown":
             unknown_rows.add(i)
-            findings.append(
+            row_findings.append(
                 TableFinding(
                     table_index=table.table_index,
                     line=row.line,
@@ -1747,70 +1876,16 @@ def verify_table(
                 )
             )
 
-    n_rows = len(table.rows)
-    if table.hit_policy == "unique":
-        for i in range(n_rows):
-            if i in unsat_rows:
-                continue
-            for j in range(i + 1, n_rows):
-                if j in unsat_rows:
-                    continue
-                verdict, witness = _check_query_with_optional_witness(
-                    ctx,
-                    (f"(assert (and {ctx.row_exprs[i]} {ctx.row_exprs[j]}))",),
-                    timeout_ms=timeout_ms,
-                    witness_on_sat=True,
-                )
-                if verdict == "sat":
-                    row_i = table.rows[i]
-                    row_j = table.rows[j]
-                    if row_i.outputs == row_j.outputs:
-                        detail = f"matching outputs ({_format_outputs(row_i.outputs)})"
-                    else:
-                        detail = (
-                            f"conflicting outputs ({_format_outputs(row_i.outputs)} "
-                            f"vs {_format_outputs(row_j.outputs)})"
-                        )
-                    findings.append(
-                        TableFinding(
-                            table_index=table.table_index,
-                            line=row_j.line,
-                            code="overlap",
-                            message=(
-                                f"rows {row_i.row_num} (line {row_i.line}) and "
-                                f"{row_j.row_num} (line {row_j.line}) overlap with {detail}"
-                            ),
-                            witness=witness,
-                        )
-                    )
-                elif verdict == "unknown":
-                    findings.append(
-                        TableFinding(
-                            table_index=table.table_index,
-                            line=table.rows[j].line,
-                            code="unknown",
-                            message=(
-                                f"overlap check for rows {table.rows[i].row_num} and "
-                                f"{table.rows[j].row_num} returned unknown"
-                            ),
-                            witness=None,
-                        )
-                    )
-    elif table.hit_policy == "first":
+    # Hold concrete or unresolved policy/gap slots so Phase 3 witness filling preserves exact ordering.
+    policy_slots: list[TableFinding | _PendingWitnessFinding] = []
+    if table.hit_policy == "first" and first_start_idx is not None:
         for k in range(1, n_rows):
             if k in unsat_rows or k in unknown_rows:
                 continue
-            prior = " ".join(ctx.row_exprs[:k])
-            prior_disj = ctx.row_exprs[0] if k == 1 else f"(or {prior})"
-            verdict, _ = _check_query_with_optional_witness(
-                ctx,
-                (f"(assert (and {ctx.row_exprs[k]} (not {prior_disj})))",),
-                timeout_ms=timeout_ms,
-                witness_on_sat=False,
-            )
+            verdict = p1_results[first_start_idx + (k - 1)][0]
             if verdict == "unsat":
                 row_k = table.rows[k]
-                findings.append(
+                policy_slots.append(
                     TableFinding(
                         table_index=table.table_index,
                         line=row_k.line,
@@ -1820,7 +1895,7 @@ def verify_table(
                     )
                 )
             elif verdict == "unknown":
-                findings.append(
+                policy_slots.append(
                     TableFinding(
                         table_index=table.table_index,
                         line=table.rows[k].line,
@@ -1829,71 +1904,103 @@ def verify_table(
                         witness=None,
                     )
                 )
-    elif table.hit_policy == "all":
-        for i in range(n_rows):
-            if i in unsat_rows:
-                continue
-            for j in range(i + 1, n_rows):
-                if j in unsat_rows:
-                    continue
-                if table.rows[i].outputs == table.rows[j].outputs:
-                    continue
-                verdict, witness = _check_query_with_optional_witness(
-                    ctx,
-                    (f"(assert (and {ctx.row_exprs[i]} {ctx.row_exprs[j]}))",),
-                    timeout_ms=timeout_ms,
-                    witness_on_sat=True,
+    elif (
+        table.hit_policy in ("unique", "all")
+        and guard_idx is not None
+        and p1_results[guard_idx][0] in ("sat", "unknown")
+    ):
+        is_unique = table.hit_policy == "unique"
+        pairs = [
+            (i, j)
+            for i in range(n_rows)
+            if i not in unsat_rows
+            for j in range(i + 1, n_rows)
+            if j not in unsat_rows
+            and (is_unique or table.rows[i].outputs != table.rows[j].outputs)
+        ]
+        pair_checks = [
+            _SmtCheck(
+                kind="overlap" if is_unique else "conflicting_overlap",
+                label=f"pair_{i}_{j}",
+                line=table.rows[j].line,
+                assertions=(f"(assert (and _row_{i} _row_{j}))",),
+            )
+            for i, j in pairs
+        ]
+        p2_results = _run_z3_batch(
+            ctx, pair_checks, timeout_ms=timeout_ms, include_get_value=False
+        )
+        for (i, j), check, (verdict, _) in zip(pairs, pair_checks, p2_results):
+            row_i = table.rows[i]
+            row_j = table.rows[j]
+            if verdict == "sat":
+                if is_unique:
+                    if row_i.outputs == row_j.outputs:
+                        detail = f"matching outputs ({_format_outputs(row_i.outputs)})"
+                    else:
+                        detail = (
+                            f"conflicting outputs ({_format_outputs(row_i.outputs)} "
+                            f"vs {_format_outputs(row_j.outputs)})"
+                        )
+                    msg = (
+                        f"rows {row_i.row_num} (line {row_i.line}) and "
+                        f"{row_j.row_num} (line {row_j.line}) overlap with {detail}"
+                    )
+                    code = "overlap"
+                    unk_msg = (
+                        f"overlap check for rows {row_i.row_num} and "
+                        f"{row_j.row_num} returned unknown"
+                    )
+                else:
+                    msg = (
+                        f"rows {row_i.row_num} (line {row_i.line}) and "
+                        f"{row_j.row_num} (line {row_j.line}) overlap with "
+                        f"conflicting outputs ({_format_outputs(row_i.outputs)} "
+                        f"vs {_format_outputs(row_j.outputs)})"
+                    )
+                    code = "conflicting_overlap"
+                    unk_msg = (
+                        f"conflicting overlap check for rows {row_i.row_num} and "
+                        f"{row_j.row_num} returned unknown"
+                    )
+                policy_slots.append(
+                    _PendingWitnessFinding(
+                        query=check,
+                        line=row_j.line,
+                        code=code,
+                        message=msg,
+                        unknown_message=unk_msg,
+                    )
                 )
-                if verdict == "sat":
-                    row_i = table.rows[i]
-                    row_j = table.rows[j]
-                    findings.append(
-                        TableFinding(
-                            table_index=table.table_index,
-                            line=row_j.line,
-                            code="conflicting_overlap",
-                            message=(
-                                f"rows {row_i.row_num} (line {row_i.line}) and "
-                                f"{row_j.row_num} (line {row_j.line}) overlap with "
-                                f"conflicting outputs ({_format_outputs(row_i.outputs)} "
-                                f"vs {_format_outputs(row_j.outputs)})"
-                            ),
-                            witness=witness,
-                        )
+            elif verdict == "unknown":
+                policy_slots.append(
+                    TableFinding(
+                        table_index=table.table_index,
+                        line=row_j.line,
+                        code="unknown",
+                        message=(
+                            f"overlap check for rows {row_i.row_num} and {row_j.row_num} returned unknown"
+                            if is_unique
+                            else f"conflicting overlap check for rows {row_i.row_num} and {row_j.row_num} returned unknown"
+                        ),
+                        witness=None,
                     )
-                elif verdict == "unknown":
-                    findings.append(
-                        TableFinding(
-                            table_index=table.table_index,
-                            line=table.rows[j].line,
-                            code="unknown",
-                            message=(
-                                f"conflicting overlap check for rows {table.rows[i].row_num} and "
-                                f"{table.rows[j].row_num} returned unknown"
-                            ),
-                            witness=None,
-                        )
-                    )
+                )
 
-    all_disj = ctx.row_exprs[0] if n_rows == 1 else f"(or {' '.join(ctx.row_exprs)})"
-    comp_verdict, comp_witness = _check_query_with_optional_witness(
-        ctx,
-        (f"(assert (not {all_disj}))",),
-        timeout_ms=timeout_ms,
-        witness_on_sat=True,
-    )
+    comp_slots: list[TableFinding | _PendingWitnessFinding] = []
+    comp_verdict = p1_results[gap_idx][0]
     if comp_verdict == "sat":
-        findings.append(
-            TableFinding(
-                table_index=table.table_index,
+        comp_slots.append(
+            _PendingWitnessFinding(
+                query=phase1_checks[gap_idx],
                 line=table.header_line,
                 code="gap",
                 message="table does not cover full input domain (completeness gap)",
-                witness=comp_witness,
+                unknown_message="completeness check returned unknown",
             )
         )
     elif comp_verdict == "unknown":
-        findings.append(
+        comp_slots.append(
             TableFinding(
                 table_index=table.table_index,
                 line=table.header_line,
@@ -1903,7 +2010,48 @@ def verify_table(
             )
         )
 
-    return findings
+    pending = [
+        slot
+        for slot in (*policy_slots, *comp_slots)
+        if isinstance(slot, _PendingWitnessFinding)
+    ]
+    resolved_pending: dict[int, TableFinding] = {}
+    if pending:
+        p3_results = _run_z3_batch(
+            ctx,
+            [slot.query for slot in pending],
+            timeout_ms=timeout_ms,
+            include_get_value=True,
+        )
+        for slot, (w_verdict, w_dict) in zip(pending, p3_results):
+            if w_verdict == "unknown":
+                resolved_pending[id(slot)] = TableFinding(
+                    table_index=table.table_index,
+                    line=slot.line,
+                    code="unknown",
+                    message=slot.unknown_message,
+                    witness=None,
+                )
+            elif w_verdict != "sat" or w_dict is None:
+                raise SolverError(
+                    f"z3 returned {w_verdict!r} while retrieving witness model"
+                )
+            else:
+                resolved_pending[id(slot)] = TableFinding(
+                    table_index=table.table_index,
+                    line=slot.line,
+                    code=slot.code,
+                    message=slot.message,
+                    witness=w_dict,
+                )
+
+    final_findings = list(row_findings)
+    for entry in (*policy_slots, *comp_slots):
+        if isinstance(entry, TableFinding):
+            final_findings.append(entry)
+        else:
+            final_findings.append(resolved_pending[id(entry)])
+    return final_findings
 
 
 def _format_domain(domain: Domain) -> str:
