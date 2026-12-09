@@ -274,7 +274,7 @@ For snapshot recovery, use `restore --backup <id>` with one skill name. Read
 ## Configure models when you need delegation
 
 For delegated preparation or independent review, follow the
-[model routing guide](shared/model-selection.md). Configure model selectors supported by your
+[model routing guide](shared/model-selection.md) and [model configuration guide](shared/configure-models.md). Configure model selectors supported by your
 runtime, inspect the proposed assignments, and apply only the configuration you intend to use.
 Explicit user assignments take precedence.
 

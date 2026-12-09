@@ -86,15 +86,7 @@ Run [check_artifact.py](check_artifact.py) to validate default Preflight frontma
 
 ### Examples
 
-Replace angle-bracket placeholders with resolvable evidence before use:
-
-```yaml
----
-type: requirements
-id: REQUIREMENTS-001
-status: proposed
----
-```
+Replace angle-bracket placeholders with resolvable evidence before use (replacement ADRs add `supersedes: ADR-NNN` and omit `revision`):
 
 ```yaml
 ---
@@ -114,15 +106,6 @@ id: DESIGN-004
 status: proposed
 based_on_revision: 2
 based_on_ref: "<full commit SHA resolving to the accepted baseline>"
----
-```
-
-```yaml
----
-type: adr
-id: ADR-006
-status: proposed
-supersedes: ADR-003
 ---
 ```
 

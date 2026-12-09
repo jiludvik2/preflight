@@ -2,6 +2,10 @@
 
 Use these settings for Preflight delegation, including [independent challenge](independent-review.md) for Draft and substantive Revise. Routing never launches agents or changes edit, acceptance, or review permissions.
 
+**Fast-path dispatch:**
+- Skip [resolve_model.py](resolve_model.py) when working serially without delegation, when an explicit user model assignment applies, or on non-Codex hosts (such as Antigravity and Claude Code) when neither `<target-project>/.preflight/model-roles.yaml` nor `~/.config/preflight/model-roles.yaml` exists: dispatch directly with the host session model (`inherit` on Antigravity), omit unsupported `reasoning_effort`, and record `source: default` with the resolved and actual model.
+- When an override file exists or on Codex, resolve once per workflow or bundle rather than once per step or file, calling `python3` directly when PyYAML is importable before falling back to `uv run`.
+
 **Precedence:**
 1. Explicit user assignment for the task.
 2. `<target-project>/.preflight/model-roles.yaml`, if present.
@@ -23,33 +27,19 @@ Keep serial authoring in the current session and report a material model mismatc
 
 Use `author` for Draft and substantive Revise, `reviewer` for Review and semantic Validate, and `analyst` for framing architectural options (use scripts for deterministic checks). Classify the assigned task as `routine` (settled meaning and authority), `complex` (interacting concerns, conflicting evidence, or new boundaries), or `high-risk` (consequential authority, trust, compatibility, irreversible migration, or recovery uncertainty). Use the base assignment when complexity is unsettled. Shipped selectors are initial defaults, not a guarantee every recipient has access to them.
 
-## Configure your environment
+## Configure overrides
 
-Use [configure_models.py](configure_models.py) (Python 3.10+ and PyYAML) to discover available models, preview all 52 effective assignments, and write a reviewed override with automatic backup. It changes only Preflight config, never credentials or host settings:
-
-```sh
-# Codex: discover installed runtime catalog (starts no model thread)
-python3 shared/configure_models.py discover --runtime codex --output catalog.json
-
-# Preview and write explicit alias overrides (project or user scope)
-python3 shared/configure_models.py preview --catalog catalog.json --repo /path/to/project \
-  --scope project --model standard=YOUR_STANDARD_SELECTOR \
-  --model judgment=YOUR_JUDGMENT_SELECTOR --plan model-plan.json
-python3 shared/configure_models.py write --plan model-plan.json --catalog catalog.json
-```
-
-For Claude Code and other runtimes without automatic discovery, confirm selectors and efforts via `/model`. Supply a user-confirmed JSON catalog with `version: 1`, `runtime`, a UTC RFC3339 `observed_at`, `provenance: "user-confirmed"`, and `models` entries such as `{"selector": "...", "supported_reasoning_efforts": ["medium", "high"]}`.
-
-For Antigravity, automatic discovery is unavailable because subagent calls accept tier selectors such as `inherit`, `pro`, `flash`, and `flash_lite` without a `reasoning_effort` parameter. Confirm the supported tiers with the user, then supply a catalog with `version: 1`, `runtime: "antigravity"`, a UTC RFC3339 `observed_at`, `provenance: "user-confirmed"`, and `models` entries such as `{"selector": "inherit", "reasoning_effort_unsupported": true}`. Omit `supported_reasoning_efforts` or set it to `[]` when `reasoning_effort_unsupported` is `true`. When `preview` validates that catalog, it warns that dispatch omits `reasoning_effort`.
-
-Unknown selectors and unsupported efforts block writing. Keep catalogs and plans private.
+For one-time catalog discovery, override preview, and Antigravity or Claude setup using [configure_models.py](configure_models.py), see [configure-models.md](configure-models.md).
 
 ## Resolve an assignment
 
-Run [resolve_model.py](resolve_model.py) against the target project root before a configured dispatch. From the Preflight checkout, invoke it with `uv`. From a linked skill, resolve `../../shared/resolve_model.py` relative to the skill realpath. From an installed `--target` snapshot, run `python3` inside the skill directory:
+When the fast path above does not skip resolution, run [resolve_model.py](resolve_model.py) against the target project root once before dispatching. Use direct `python3` first when PyYAML is available, falling back to `uv run --locked` from the Preflight checkout:
 
 ```sh
-# Preflight checkout
+# Direct Python from the Preflight checkout (when PyYAML is available)
+python3 shared/resolve_model.py --repo /path/to/project --workflow domain --role author --complexity complex
+
+# Locked uv fallback from the Preflight checkout
 uv run --locked python shared/resolve_model.py \
   --repo /path/to/project --workflow domain --role author --complexity complex
 

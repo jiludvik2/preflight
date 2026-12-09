@@ -4,7 +4,7 @@ Preflight establishes what a change must do and how it will work using the small
 
 ## Writing skills
 
-Apply the bundled [writing guidance](writing.md) when authoring or reviewing prose, requirements, domain models, architecture, designs, contracts, and inquiry results. It requires no separate writing skill. Preserve exact domain meanings, IDs, authority, and evidence limits.
+When authoring durable governing `Draft` or substantive `Revise` documents (or complete document-shaped proposals ready for acceptance), apply the bundled [writing guidance](writing.md) in one final polish pass rather than on brief interactive sketches or mechanical validations. It requires no separate writing skill. Preserve exact domain meanings, IDs, authority, and evidence limits.
 
 ## Investigate disputed premises
 

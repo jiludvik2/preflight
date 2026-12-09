@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -5,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1390,6 +1393,101 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
         adr_payload = json.loads(res_adr.stdout)
         self.assertIs(adr_payload["ok"], True)
         self.assertEqual([], adr_payload["cross_findings"])
+
+    def test_repo_grounding_caches_repeated_refs_and_contract_paths(self):
+        repo, commit_sha, _ = self._init_git_repo()
+        docs_dir = repo / "docs"
+        design_ok_a = docs_dir / "design-ok-a.md"
+        design_ok_b = docs_dir / "design-ok-b.md"
+        design_bad_a = docs_dir / "design-bad-a.md"
+        design_bad_b = docs_dir / "design-bad-b.md"
+        api_a = docs_dir / "api-a.md"
+        api_b = docs_dir / "api-b.md"
+
+        design_ok_a.write_text(
+            doc(
+                f"type: design\nid: DESIGN-001\nstatus: proposed\n"
+                f"based_on_revision: 1\nbased_on_ref: {commit_sha}"
+            ),
+            encoding="utf-8",
+        )
+        design_ok_b.write_text(
+            doc(
+                f"type: design\nid: DESIGN-002\nstatus: proposed\n"
+                f"based_on_revision: 1\nbased_on_ref: {commit_sha}"
+            ),
+            encoding="utf-8",
+        )
+        design_bad_a.write_text(
+            doc(
+                "type: design\nid: DESIGN-003\nstatus: proposed\n"
+                "based_on_revision: 1\nbased_on_ref: main"
+            ),
+            encoding="utf-8",
+        )
+        design_bad_b.write_text(
+            doc(
+                "type: design\nid: DESIGN-004\nstatus: proposed\n"
+                "based_on_revision: 1\nbased_on_ref: main"
+            ),
+            encoding="utf-8",
+        )
+        api_a.write_text(
+            doc(
+                "type: api-contract\nid: API-001\nstatus: proposed\n"
+                "contract_paths:\n  - docs/apis/api-001/missing.yaml"
+            ),
+            encoding="utf-8",
+        )
+        api_b.write_text(
+            doc(
+                "type: api-contract\nid: API-002\nstatus: proposed\n"
+                "contract_paths:\n  - docs/apis/api-001/missing.yaml"
+            ),
+            encoding="utf-8",
+        )
+
+        orig_ref = check_artifact._validate_git_commit_ref
+        orig_path = check_artifact._validate_contract_path
+        stdout = io.StringIO()
+        with (
+            patch.object(
+                check_artifact, "_validate_git_commit_ref", side_effect=orig_ref
+            ) as spy_ref,
+            patch.object(
+                check_artifact, "_validate_contract_path", side_effect=orig_path
+            ) as spy_path,
+            contextlib.redirect_stdout(stdout),
+        ):
+            rc = check_artifact.main(
+                [
+                    "--cross-check",
+                    "--json",
+                    "--repo-root",
+                    str(repo),
+                    str(design_ok_a),
+                    str(design_ok_b),
+                    str(design_bad_a),
+                    str(design_bad_b),
+                    str(api_a),
+                    str(api_b),
+                ]
+            )
+
+        self.assertEqual(1, rc)
+        findings = json.loads(stdout.getvalue())["cross_findings"]
+        self.assertEqual(2, spy_ref.call_count)
+        self.assertEqual(1, spy_path.call_count)
+        self.assertEqual(4, len(findings))
+        self.assertEqual(
+            {
+                design_bad_a.resolve(),
+                design_bad_b.resolve(),
+                api_a.resolve(),
+                api_b.resolve(),
+            },
+            {Path(f["path"]).resolve() for f in findings},
+        )
 
 
 if __name__ == "__main__":
