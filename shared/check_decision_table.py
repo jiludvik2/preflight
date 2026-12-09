@@ -1760,6 +1760,7 @@ def _run_z3_batch(
         extra_defs=extra_defs,
         include_get_value=include_get_value,
     )
+    wall_timeout = max(30.0, (timeout_ms / 1000.0) * max(1, len(checks)) + 15.0)
     try:
         proc = subprocess.run(
             ["z3", "-smt2", "-in"],
@@ -1767,7 +1768,10 @@ def _run_z3_batch(
             text=True,
             capture_output=True,
             check=False,
+            timeout=wall_timeout,
         )
+    except subprocess.TimeoutExpired as error:
+        raise SolverError(f"z3 timed out after {wall_timeout:.1f}s") from error
     except OSError as error:
         raise SolverError(f"failed to execute z3: {error}") from error
 

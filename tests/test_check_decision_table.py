@@ -603,7 +603,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 """
         table = check_decision_table.parse_tables(doc_text)[0]
 
-        def fake_unknown(cmd, *, input, text, capture_output, check):
+        def fake_unknown(cmd, *, input, text, capture_output, check, timeout=None):
             count = input.count("(check-sat)")
             return subprocess.CompletedProcess(
                 args=cmd, returncode=0, stdout="unknown\n" * count, stderr=""
@@ -634,6 +634,14 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             check_decision_table.subprocess, "run", return_value=fake_err
         ):
             with self.assertRaises(check_decision_table.SolverError):
+                check_decision_table.verify_table(table)
+
+        with patch.object(
+            check_decision_table.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(["z3"], 30.0),
+        ):
+            with self.assertRaisesRegex(check_decision_table.SolverError, "timed out"):
                 check_decision_table.verify_table(table)
 
     def test_standalone_copy_executes_without_repo_imports(self):
@@ -728,7 +736,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 """
 
         def run_batch_fake(resolver):
-            def _runner(cmd, *, input, text, capture_output, check):
+            def _runner(cmd, *, input, text, capture_output, check, timeout=None):
                 self.assertEqual("z3", cmd[0])
                 out: list[str] = []
                 for block in input.split("(push 1)\n")[1:]:
@@ -835,7 +843,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         )
         clean_table = check_decision_table.parse_tables(clean_doc)[0]
 
-        def fake_clean(cmd, *, input, text, capture_output, check):
+        def fake_clean(cmd, *, input, text, capture_output, check, timeout=None):
             answers = [
                 "sat" if "(assert _row_" in block else "unsat"
                 for block in input.split("(push 1)\n")[1:]
@@ -850,7 +858,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             self.assertEqual([], check_decision_table.verify_table(clean_table))
         self.assertEqual(1, mock_clean.call_count)
 
-        def fake_truncated(cmd, *, input, text, capture_output, check):
+        def fake_truncated(cmd, *, input, text, capture_output, check, timeout=None):
             return subprocess.CompletedProcess(cmd, 0, stdout="sat\n", stderr="")
 
         with patch.object(
