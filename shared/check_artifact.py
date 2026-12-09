@@ -385,10 +385,22 @@ def _parse_mapping_line(line: str) -> tuple[str, str] | None:
     return key, rest
 
 
-def _parse_frontmatter(
-    lines: list[str], path_str: str
-) -> tuple[dict[str, _ParsedField], dict[str, int], int, list[Finding], bool]:
-    findings: list[Finding] = []
+@dataclass
+class _FrontmatterState:
+    path_str: str
+    fields: dict[str, _ParsedField] = field(default_factory=dict)
+    invalid_keys: dict[str, int] = field(default_factory=dict)
+    findings: list[Finding] = field(default_factory=list)
+    active_key: str | None = None
+    active_line: int = 0
+    active_indent: int | None = None
+    active_items: list[_ParsedScalar] = field(default_factory=list)
+    active_error: bool = False
+
+
+def _find_frontmatter_close(
+    lines: list[str], path_str: str, findings: list[Finding]
+) -> int | None:
     if not lines or lines[0] != "---":
         findings.append(
             Finding(
@@ -397,56 +409,157 @@ def _parse_frontmatter(
                 message="missing opening frontmatter delimiter '---' on line 1",
             )
         )
-        return {}, {}, 0, findings, False
-
-    close_idx: int | None = None
+        return None
     for idx in range(1, len(lines)):
         if lines[idx] == "---":
-            close_idx = idx
-            break
-    if close_idx is None:
-        findings.append(
+            return idx
+    findings.append(
+        Finding(
+            path=path_str,
+            line=1,
+            message="unclosed YAML frontmatter (missing closing '---')",
+        )
+    )
+    return None
+
+
+def _flush_active_list(state: _FrontmatterState) -> None:
+    if state.active_key is None:
+        return
+    if not state.active_items:
+        if not state.active_error:
+            state.findings.append(
+                Finding(
+                    path=state.path_str,
+                    line=state.active_line,
+                    message=f"empty value or list for key {state.active_key!r}",
+                )
+            )
+        state.invalid_keys[state.active_key] = state.active_line
+    elif state.active_error:
+        state.invalid_keys[state.active_key] = state.active_line
+    else:
+        state.fields[state.active_key] = _ParsedField(
+            key=state.active_key,
+            line=state.active_line,
+            items=tuple(state.active_items),
+        )
+    state.active_key = None
+    state.active_line = 0
+    state.active_indent = None
+    state.active_items = []
+    state.active_error = False
+
+
+def _consume_active_list_line(
+    state: _FrontmatterState, line: str, line_no: int
+) -> bool:
+    if state.active_key is None:
+        return False
+    list_match = re.match(r"^( *)-(?:[ \t]+(.*)|[ \t]*)$", line)
+    if list_match is None:
+        return False
+    indent = len(list_match.group(1))
+    if state.active_indent is None:
+        state.active_indent = indent
+    elif indent != state.active_indent:
+        state.findings.append(
             Finding(
-                path=path_str,
-                line=1,
-                message="unclosed YAML frontmatter (missing closing '---')",
+                path=state.path_str,
+                line=line_no,
+                message=f"inconsistent list indentation for key {state.active_key!r}",
             )
         )
-        return {}, {}, 0, findings, False
-
-    fields: dict[str, _ParsedField] = {}
-    invalid_keys: dict[str, int] = {}
-    active_key: str | None = None
-    active_line = 0
-    active_indent: int | None = None
-    active_items: list[_ParsedScalar] = []
-    active_error = False
-
-    def flush_active_list() -> None:
-        nonlocal active_key, active_line, active_indent, active_items, active_error
-        if active_key is None:
-            return
-        if not active_items:
-            if not active_error:
-                findings.append(
-                    Finding(
-                        path=path_str,
-                        line=active_line,
-                        message=f"empty value or list for key {active_key!r}",
-                    )
-                )
-            invalid_keys[active_key] = active_line
-        elif active_error:
-            invalid_keys[active_key] = active_line
-        else:
-            fields[active_key] = _ParsedField(
-                key=active_key, line=active_line, items=tuple(active_items)
+        state.active_error = True
+        return True
+    raw_item = (list_match.group(2) or "").strip()
+    scalar, err = _parse_scalar(
+        raw_item, line_no, context=f"list item in key {state.active_key!r}"
+    )
+    if err is not None or scalar is None:
+        state.findings.append(
+            Finding(
+                path=state.path_str,
+                line=line_no,
+                message=err or f"invalid list item in key {state.active_key!r}",
             )
-        active_key = None
-        active_line = 0
-        active_indent = None
-        active_items = []
-        active_error = False
+        )
+        state.active_error = True
+        return True
+    state.active_items.append(scalar)
+    return True
+
+
+def _record_frontmatter_mapping(
+    state: _FrontmatterState, line: str, line_no: int
+) -> None:
+    if re.match(r"^-(?:[ \t]|$)", line):
+        state.findings.append(
+            Finding(
+                path=state.path_str,
+                line=line_no,
+                message="unexpected list item at top level of frontmatter",
+            )
+        )
+        return
+    parsed_mapping = _parse_mapping_line(line)
+    if parsed_mapping is None:
+        state.findings.append(
+            Finding(
+                path=state.path_str,
+                line=line_no,
+                message="unparseable frontmatter line",
+            )
+        )
+        return
+    key, rest = parsed_mapping
+    if key in state.fields or key in state.invalid_keys:
+        state.findings.append(
+            Finding(
+                path=state.path_str,
+                line=line_no,
+                message=f"duplicate frontmatter key {key!r}",
+            )
+        )
+        return
+    if rest.startswith("#"):
+        rest = ""
+    if not rest:
+        state.active_key = key
+        state.active_line = line_no
+        return
+    if rest.startswith("["):
+        items, list_errors = _parse_inline_list(rest, line_no, key)
+        if list_errors or items is None:
+            for list_err in list_errors:
+                state.findings.append(
+                    Finding(path=state.path_str, line=line_no, message=list_err)
+                )
+            state.invalid_keys[key] = line_no
+        else:
+            state.fields[key] = _ParsedField(key=key, line=line_no, items=items)
+        return
+    scalar, err = _parse_scalar(rest, line_no, context=f"key {key!r}")
+    if err is not None or scalar is None:
+        state.findings.append(
+            Finding(
+                path=state.path_str,
+                line=line_no,
+                message=err or f"invalid scalar value for key {key!r}",
+            )
+        )
+        state.invalid_keys[key] = line_no
+        return
+    state.fields[key] = _ParsedField(key=key, line=line_no, scalar=scalar)
+
+
+def _parse_frontmatter(
+    lines: list[str], path_str: str
+) -> tuple[dict[str, _ParsedField], dict[str, int], int, list[Finding], bool]:
+    state = _FrontmatterState(path_str=path_str)
+    close_idx = _find_frontmatter_close(lines, path_str, state.findings)
+    if close_idx is None:
+        return {}, {}, 0, state.findings, False
 
     for idx in range(1, close_idx):
         line_no = idx + 1
@@ -454,133 +567,34 @@ def _parse_frontmatter(
         if not line.strip() or re.match(r"^[ \t]*#", line):
             continue
         if line.startswith("\t"):
-            findings.append(
+            state.findings.append(
                 Finding(
                     path=path_str,
                     line=line_no,
                     message="tab indentation is not allowed in YAML frontmatter",
                 )
             )
-            if active_key is not None:
-                active_error = True
+            if state.active_key is not None:
+                state.active_error = True
             continue
-
-        if active_key is not None:
-            list_match = re.match(r"^( *)-(?:[ \t]+(.*)|[ \t]*)$", line)
-            if list_match is not None:
-                indent = len(list_match.group(1))
-                if active_indent is None:
-                    active_indent = indent
-                elif indent != active_indent:
-                    findings.append(
-                        Finding(
-                            path=path_str,
-                            line=line_no,
-                            message=f"inconsistent list indentation for key {active_key!r}",
-                        )
-                    )
-                    active_error = True
-                    continue
-                raw_item = (list_match.group(2) or "").strip()
-                scalar, err = _parse_scalar(
-                    raw_item, line_no, context=f"list item in key {active_key!r}"
-                )
-                if err is not None or scalar is None:
-                    findings.append(
-                        Finding(
-                            path=path_str,
-                            line=line_no,
-                            message=err or f"invalid list item in key {active_key!r}",
-                        )
-                    )
-                    active_error = True
-                    continue
-                active_items.append(scalar)
-                continue
-
+        if _consume_active_list_line(state, line, line_no):
+            continue
         if line.startswith(" "):
-            if active_key is not None:
-                findings.append(
-                    Finding(
-                        path=path_str,
-                        line=line_no,
-                        message=f"nested mapping or invalid indented line under key {active_key!r}",
-                    )
+            if state.active_key is not None:
+                msg = (
+                    f"nested mapping or invalid indented line under key "
+                    f"{state.active_key!r}"
                 )
-                active_error = True
+                state.active_error = True
             else:
-                findings.append(
-                    Finding(
-                        path=path_str,
-                        line=line_no,
-                        message="nested mapping or unexpected indentation in frontmatter",
-                    )
-                )
+                msg = "nested mapping or unexpected indentation in frontmatter"
+            state.findings.append(Finding(path=path_str, line=line_no, message=msg))
             continue
+        _flush_active_list(state)
+        _record_frontmatter_mapping(state, line, line_no)
 
-        flush_active_list()
-
-        if re.match(r"^-(?:[ \t]|$)", line):
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=line_no,
-                    message="unexpected list item at top level of frontmatter",
-                )
-            )
-            continue
-
-        parsed_mapping = _parse_mapping_line(line)
-        if parsed_mapping is None:
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=line_no,
-                    message="unparseable frontmatter line",
-                )
-            )
-            continue
-        key, rest = parsed_mapping
-        if key in fields or key in invalid_keys:
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=line_no,
-                    message=f"duplicate frontmatter key {key!r}",
-                )
-            )
-            continue
-        if rest.startswith("#"):
-            rest = ""
-        if not rest:
-            active_key = key
-            active_line = line_no
-            continue
-        if rest.startswith("["):
-            items, list_errors = _parse_inline_list(rest, line_no, key)
-            if list_errors or items is None:
-                for err in list_errors:
-                    findings.append(Finding(path=path_str, line=line_no, message=err))
-                invalid_keys[key] = line_no
-            else:
-                fields[key] = _ParsedField(key=key, line=line_no, items=items)
-            continue
-
-        scalar, err = _parse_scalar(rest, line_no, context=f"key {key!r}")
-        if err is not None or scalar is None:
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=line_no,
-                    message=err or f"invalid scalar value for key {key!r}",
-                )
-            )
-            invalid_keys[key] = line_no
-            continue
-        fields[key] = _ParsedField(key=key, line=line_no, scalar=scalar)
-
-    flush_active_list()
-    return fields, invalid_keys, close_idx + 1, findings, True
+    _flush_active_list(state)
+    return state.fields, state.invalid_keys, close_idx + 1, state.findings, True
 
 
 def _require_scalar(
@@ -739,6 +753,169 @@ def _forbid_keys(
             )
 
 
+def _validate_doc_type(
+    fields: dict[str, _ParsedField],
+    invalid_keys: dict[str, int],
+    path_str: str,
+    findings: list[Finding],
+) -> tuple[str | None, bool]:
+    if "type" not in fields:
+        if "type" not in invalid_keys:
+            findings.append(
+                Finding(
+                    path=path_str, line=None, message="missing required field 'type'"
+                )
+            )
+        return None, False
+    scalar = _require_scalar(fields["type"], path_str, findings)
+    if scalar is None:
+        return None, False
+    doc_type = scalar.value
+    if doc_type in ALLOWED_TYPES:
+        return doc_type, True
+    findings.append(
+        Finding(
+            path=path_str,
+            line=scalar.line,
+            message=f"invalid document type {doc_type!r}",
+        )
+    )
+    return doc_type, False
+
+
+def _validate_doc_status(
+    fields: dict[str, _ParsedField],
+    invalid_keys: dict[str, int],
+    doc_type: str | None,
+    type_valid: bool,
+    path_str: str,
+    findings: list[Finding],
+) -> tuple[str | None, bool]:
+    if "status" not in fields:
+        if "status" not in invalid_keys:
+            findings.append(
+                Finding(
+                    path=path_str, line=None, message="missing required field 'status'"
+                )
+            )
+        return None, False
+    scalar = _require_scalar(fields["status"], path_str, findings)
+    if scalar is None:
+        return None, False
+    status = scalar.value
+    allowed_statuses = (
+        AMENDMENT_STATUSES
+        if doc_type == "design-amendment"
+        else STANDARD_STATUSES
+        if type_valid
+        else STANDARD_STATUSES | AMENDMENT_STATUSES
+    )
+    if status in allowed_statuses:
+        return status, True
+    allowed_list = ", ".join(sorted(allowed_statuses))
+    scope_label = f"type {doc_type!r}" if type_valid else "document"
+    findings.append(
+        Finding(
+            path=path_str,
+            line=scalar.line,
+            message=f"invalid status {status!r} for {scope_label} (expected one of: {allowed_list})",
+        )
+    )
+    return status, False
+
+
+def _validate_type_id(
+    doc_type: str,
+    fields: dict[str, _ParsedField],
+    invalid_keys: dict[str, int],
+    path_str: str,
+    findings: list[Finding],
+) -> None:
+    if doc_type in NO_ID_TYPES:
+        _forbid_keys(
+            ("id",),
+            fields,
+            invalid_keys,
+            path_str,
+            findings,
+            f"for type {doc_type!r}",
+        )
+        return
+    pattern = ID_PATTERNS[doc_type]
+    if "id" in fields:
+        id_scalar = _require_scalar(fields["id"], path_str, findings)
+        if id_scalar is not None and pattern.fullmatch(id_scalar.value) is None:
+            findings.append(
+                Finding(
+                    path=path_str,
+                    line=id_scalar.line,
+                    message=f"field 'id' {id_scalar.value!r} does not match {pattern.pattern} for type {doc_type!r}",
+                )
+            )
+    elif "id" not in invalid_keys:
+        findings.append(
+            Finding(
+                path=path_str,
+                line=None,
+                message=f"missing required field 'id' for type {doc_type!r}",
+            )
+        )
+
+
+def _validate_design_amendment_fields(
+    fields: dict[str, _ParsedField],
+    invalid_keys: dict[str, int],
+    path_str: str,
+    findings: list[Finding],
+) -> None:
+    if "design_id" in fields:
+        design_scalar = _require_scalar(fields["design_id"], path_str, findings)
+        if design_scalar is not None:
+            if DESIGN_ID_PATTERN.fullmatch(design_scalar.value) is None:
+                findings.append(
+                    Finding(
+                        path=path_str,
+                        line=design_scalar.line,
+                        message=f"field 'design_id' {design_scalar.value!r} does not match {DESIGN_ID_PATTERN.pattern}",
+                    )
+                )
+            elif (
+                "id" in fields
+                and fields["id"].scalar is not None
+                and ID_PATTERNS["design-amendment"].fullmatch(fields["id"].scalar.value)
+                is not None
+                and not fields["id"].scalar.value.startswith(
+                    design_scalar.value + "-AMENDMENT-"
+                )
+            ):
+                findings.append(
+                    Finding(
+                        path=path_str,
+                        line=fields["id"].scalar.line,
+                        message=f"amendment id {fields['id'].scalar.value!r} does not match design_id {design_scalar.value!r}",
+                    )
+                )
+    elif "design_id" not in invalid_keys:
+        findings.append(
+            Finding(
+                path=path_str,
+                line=None,
+                message="missing required field 'design_id' for type 'design-amendment'",
+            )
+        )
+
+    if "affected_scopes" in fields:
+        _require_list(fields["affected_scopes"], path_str, findings)
+    elif "affected_scopes" not in invalid_keys:
+        findings.append(
+            Finding(
+                path=path_str,
+                line=None,
+                message="missing required field 'affected_scopes' for type 'design-amendment'",
+            )
+        )
+
+
 def _validate_metadata(
     fields: dict[str, _ParsedField],
     invalid_keys: dict[str, int],
@@ -760,56 +937,10 @@ def _validate_metadata(
                 )
             )
 
-    doc_type: str | None = None
-    type_valid = False
-    if "type" in fields:
-        scalar = _require_scalar(fields["type"], path_str, findings)
-        if scalar is not None:
-            doc_type = scalar.value
-            if doc_type in ALLOWED_TYPES:
-                type_valid = True
-            else:
-                findings.append(
-                    Finding(
-                        path=path_str,
-                        line=scalar.line,
-                        message=f"invalid document type {doc_type!r}",
-                    )
-                )
-    elif "type" not in invalid_keys:
-        findings.append(
-            Finding(path=path_str, line=None, message="missing required field 'type'")
-        )
-
-    status: str | None = None
-    status_valid = False
-    if "status" in fields:
-        scalar = _require_scalar(fields["status"], path_str, findings)
-        if scalar is not None:
-            status = scalar.value
-            allowed_statuses = (
-                AMENDMENT_STATUSES
-                if doc_type == "design-amendment"
-                else STANDARD_STATUSES
-                if type_valid
-                else STANDARD_STATUSES | AMENDMENT_STATUSES
-            )
-            if status in allowed_statuses:
-                status_valid = True
-            else:
-                allowed_list = ", ".join(sorted(allowed_statuses))
-                scope_label = f"type {doc_type!r}" if type_valid else "document"
-                findings.append(
-                    Finding(
-                        path=path_str,
-                        line=scalar.line,
-                        message=f"invalid status {status!r} for {scope_label} (expected one of: {allowed_list})",
-                    )
-                )
-    elif "status" not in invalid_keys:
-        findings.append(
-            Finding(path=path_str, line=None, message="missing required field 'status'")
-        )
+    doc_type, type_valid = _validate_doc_type(fields, invalid_keys, path_str, findings)
+    status, status_valid = _validate_doc_status(
+        fields, invalid_keys, doc_type, type_valid, path_str, findings
+    )
 
     if not type_valid or doc_type is None:
         return doc_type, status, findings
@@ -833,35 +964,7 @@ def _validate_metadata(
             f"for type {doc_type!r}",
         )
 
-    if doc_type in NO_ID_TYPES:
-        _forbid_keys(
-            ("id",),
-            fields,
-            invalid_keys,
-            path_str,
-            findings,
-            f"for type {doc_type!r}",
-        )
-    else:
-        pattern = ID_PATTERNS[doc_type]
-        if "id" in fields:
-            id_scalar = _require_scalar(fields["id"], path_str, findings)
-            if id_scalar is not None and pattern.fullmatch(id_scalar.value) is None:
-                findings.append(
-                    Finding(
-                        path=path_str,
-                        line=id_scalar.line,
-                        message=f"field 'id' {id_scalar.value!r} does not match {pattern.pattern} for type {doc_type!r}",
-                    )
-                )
-        elif "id" not in invalid_keys:
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=None,
-                    message=f"missing required field 'id' for type {doc_type!r}",
-                )
-            )
+    _validate_type_id(doc_type, fields, invalid_keys, path_str, findings)
 
     if doc_type == "api-contract":
         if "contract_paths" in fields:
@@ -876,54 +979,7 @@ def _validate_metadata(
             )
 
     if doc_type == "design-amendment":
-        if "design_id" in fields:
-            design_scalar = _require_scalar(fields["design_id"], path_str, findings)
-            if design_scalar is not None:
-                if DESIGN_ID_PATTERN.fullmatch(design_scalar.value) is None:
-                    findings.append(
-                        Finding(
-                            path=path_str,
-                            line=design_scalar.line,
-                            message=f"field 'design_id' {design_scalar.value!r} does not match {DESIGN_ID_PATTERN.pattern}",
-                        )
-                    )
-                elif (
-                    "id" in fields
-                    and fields["id"].scalar is not None
-                    and ID_PATTERNS["design-amendment"].fullmatch(
-                        fields["id"].scalar.value
-                    )
-                    is not None
-                    and not fields["id"].scalar.value.startswith(
-                        design_scalar.value + "-AMENDMENT-"
-                    )
-                ):
-                    findings.append(
-                        Finding(
-                            path=path_str,
-                            line=fields["id"].scalar.line,
-                            message=f"amendment id {fields['id'].scalar.value!r} does not match design_id {design_scalar.value!r}",
-                        )
-                    )
-        elif "design_id" not in invalid_keys:
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=None,
-                    message="missing required field 'design_id' for type 'design-amendment'",
-                )
-            )
-
-        if "affected_scopes" in fields:
-            _require_list(fields["affected_scopes"], path_str, findings)
-        elif "affected_scopes" not in invalid_keys:
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=None,
-                    message="missing required field 'affected_scopes' for type 'design-amendment'",
-                )
-            )
+        _validate_design_amendment_fields(fields, invalid_keys, path_str, findings)
 
     if not status_valid or status is None:
         return doc_type, status, findings
@@ -938,6 +994,96 @@ def _validate_metadata(
     return doc_type, status, findings
 
 
+def _validate_proposed_standard_lifecycle(
+    doc_type: str,
+    fields: dict[str, _ParsedField],
+    invalid_keys: dict[str, int],
+    path_str: str,
+    findings: list[Finding],
+) -> None:
+    _forbid_keys(
+        (
+            "revision",
+            "accepted_on",
+            "acceptance_ref",
+            "superseded_by",
+            "supersession_reason",
+            "incorporated_revision",
+        ),
+        fields,
+        invalid_keys,
+        path_str,
+        findings,
+        "when status is 'proposed'",
+    )
+    if doc_type == "adr":
+        _forbid_keys(
+            ("based_on_revision", "based_on_ref"),
+            fields,
+            invalid_keys,
+            path_str,
+            findings,
+            "for type 'adr' (create a new ADR with 'supersedes' instead)",
+        )
+        return
+    has_rev = "based_on_revision" in fields or "based_on_revision" in invalid_keys
+    has_ref = "based_on_ref" in fields or "based_on_ref" in invalid_keys
+    if has_rev and not has_ref:
+        line = (
+            fields["based_on_revision"].line
+            if "based_on_revision" in fields
+            else invalid_keys.get("based_on_revision")
+        )
+        findings.append(
+            Finding(
+                path=path_str,
+                line=line,
+                message="proposed revision with 'based_on_revision' requires 'based_on_ref'",
+            )
+        )
+    elif has_ref and not has_rev:
+        line = (
+            fields["based_on_ref"].line
+            if "based_on_ref" in fields
+            else invalid_keys.get("based_on_ref")
+        )
+        findings.append(
+            Finding(
+                path=path_str,
+                line=line,
+                message="proposed revision with 'based_on_ref' requires 'based_on_revision'",
+            )
+        )
+    if "based_on_revision" in fields:
+        _validate_positive_int(fields["based_on_revision"], path_str, findings)
+    if "based_on_ref" in fields:
+        _require_scalar(fields["based_on_ref"], path_str, findings)
+
+
+def _validate_superseded_fields(
+    fields: dict[str, _ParsedField],
+    invalid_keys: dict[str, int],
+    path_str: str,
+    findings: list[Finding],
+) -> None:
+    has_sup_by = "superseded_by" in fields or "superseded_by" in invalid_keys
+    has_reason = (
+        "supersession_reason" in fields or "supersession_reason" in invalid_keys
+    )
+    if "superseded_by" in fields:
+        _require_string_or_list(fields["superseded_by"], path_str, findings)
+    if "supersession_reason" in fields:
+        _require_scalar(fields["supersession_reason"], path_str, findings)
+    if not has_sup_by and not has_reason:
+        findings.append(
+            Finding(
+                path=path_str,
+                line=None,
+                message="superseded document requires 'superseded_by' or 'supersession_reason'",
+            )
+        )
+
+
 def _validate_standard_lifecycle(
     doc_type: str,
     status: str,
@@ -950,63 +1096,9 @@ def _validate_standard_lifecycle(
         _require_string_or_list(fields["supersedes"], path_str, findings)
 
     if status == "proposed":
-        _forbid_keys(
-            (
-                "revision",
-                "accepted_on",
-                "acceptance_ref",
-                "superseded_by",
-                "supersession_reason",
-                "incorporated_revision",
-            ),
-            fields,
-            invalid_keys,
-            path_str,
-            findings,
-            "when status is 'proposed'",
+        _validate_proposed_standard_lifecycle(
+            doc_type, fields, invalid_keys, path_str, findings
         )
-        has_rev = "based_on_revision" in fields or "based_on_revision" in invalid_keys
-        has_ref = "based_on_ref" in fields or "based_on_ref" in invalid_keys
-        if doc_type == "adr":
-            _forbid_keys(
-                ("based_on_revision", "based_on_ref"),
-                fields,
-                invalid_keys,
-                path_str,
-                findings,
-                "for type 'adr' (create a new ADR with 'supersedes' instead)",
-            )
-            return
-        if has_rev and not has_ref:
-            line = (
-                fields["based_on_revision"].line
-                if "based_on_revision" in fields
-                else invalid_keys.get("based_on_revision")
-            )
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=line,
-                    message="proposed revision with 'based_on_revision' requires 'based_on_ref'",
-                )
-            )
-        elif has_ref and not has_rev:
-            line = (
-                fields["based_on_ref"].line
-                if "based_on_ref" in fields
-                else invalid_keys.get("based_on_ref")
-            )
-            findings.append(
-                Finding(
-                    path=path_str,
-                    line=line,
-                    message="proposed revision with 'based_on_ref' requires 'based_on_revision'",
-                )
-            )
-        if "based_on_revision" in fields:
-            _validate_positive_int(fields["based_on_revision"], path_str, findings)
-        if "based_on_ref" in fields:
-            _require_scalar(fields["based_on_ref"], path_str, findings)
         return
 
     _forbid_keys(
@@ -1070,22 +1162,7 @@ def _validate_standard_lifecycle(
         )
         return
 
-    has_sup_by = "superseded_by" in fields or "superseded_by" in invalid_keys
-    has_reason = (
-        "supersession_reason" in fields or "supersession_reason" in invalid_keys
-    )
-    if "superseded_by" in fields:
-        _require_string_or_list(fields["superseded_by"], path_str, findings)
-    if "supersession_reason" in fields:
-        _require_scalar(fields["supersession_reason"], path_str, findings)
-    if not has_sup_by and not has_reason:
-        findings.append(
-            Finding(
-                path=path_str,
-                line=None,
-                message="superseded document requires 'superseded_by' or 'supersession_reason'",
-            )
-        )
+    _validate_superseded_fields(fields, invalid_keys, path_str, findings)
 
 
 def _validate_amendment_lifecycle(
