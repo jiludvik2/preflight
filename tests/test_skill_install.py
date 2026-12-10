@@ -1,8 +1,8 @@
-from pathlib import Path
 import importlib.util
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import skill_install as installer

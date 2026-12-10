@@ -1,7 +1,7 @@
 [project]
 name = "preflight-checks"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6.0.3",
 ]
@@ -22,19 +22,29 @@ url = "https://pypi.org/simple"
 default = true
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
-mypy_path = ["$MYPY_CONFIG_FILE_DIR/shared"]
+disallow_any_explicit = true
+warn_unreachable = true
+enable_error_code = [
+    "exhaustive-match",
+    "ignore-without-code",
+    "possibly-undefined",
+    "redundant-expr",
+    "truthy-bool",
+    "unused-awaitable",
+]
+mypy_path = ["$MYPY_CONFIG_FILE_DIR", "$MYPY_CONFIG_FILE_DIR/shared"]
 files = [
     "$MYPY_CONFIG_FILE_DIR/deploy.py",
     "$MYPY_CONFIG_FILE_DIR/skill_install.py",
-    "$MYPY_CONFIG_FILE_DIR/shared/_artifact_cross.py",
-    "$MYPY_CONFIG_FILE_DIR/shared/_artifact_frontmatter.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/_preflight_io.py",
     "$MYPY_CONFIG_FILE_DIR/shared/_artifact_types.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/_artifact_cross.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/check_artifact.py",
     "$MYPY_CONFIG_FILE_DIR/shared/_dt_model.py",
     "$MYPY_CONFIG_FILE_DIR/shared/_dt_parse.py",
-    "$MYPY_CONFIG_FILE_DIR/shared/_dt_smt.py",
-    "$MYPY_CONFIG_FILE_DIR/shared/check_artifact.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/_dt_solve.py",
     "$MYPY_CONFIG_FILE_DIR/shared/check_decision_table.py",
     "$MYPY_CONFIG_FILE_DIR/shared/check_mermaid.py",
     "$MYPY_CONFIG_FILE_DIR/shared/resolve_model.py",
@@ -50,12 +60,62 @@ files = [
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 include = ["*.py"]
 extend-exclude = ["**/evaluations/**", "**/archive/**"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "B",
+    "BLE001",
+    "C901",
+    "E722",
+    "PGH003",
+    "PGH004",
+    "RUF006",
+    "RUF100",
+    "S110",
+    "S112",
+    "ARG",
+    "C4",
+    "I",
+    "PERF",
+    "PLW2901",
+    "RET",
+    "RUF",
+    "S314",
+    "SIM",
+    "UP",
+    "ANN401",
+    "FBT",
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "TRY004",
+    "TRY300",
+    "TRY301",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 10
+max-returns = 6
+max-statements = 40
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["FBT003", "PLR0913", "PLR0915"]
+"**/tests/*.py" = ["FBT003", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

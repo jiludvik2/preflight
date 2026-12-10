@@ -1,158 +1,159 @@
-"""Shared domain/predicate dataclasses, regexes, and bounded text readers."""
+"""Shared immutable AST, domain types, and result models for Markdown decision tables."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-import errno
-import os
-from pathlib import Path
 import re
-import stat
-import sys
-from typing import Literal, TypeAlias
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
 
-MAX_BYTES = 2 * 1024 * 1024
+from _preflight_io import (
+    MAX_BYTES as MAX_BYTES,
+    IoError,
+    read_source_text as _io_read_source_text,
+)
+
+HitPolicy = Literal["unique", "first", "all"]
+IntCmpOp = Literal["<", "<=", ">", ">=", "=", "!="]
+FindingCode = Literal[
+    "overlap",
+    "conflicting_overlap",
+    "gap",
+    "shadowed_row",
+    "row_unsat",
+    "unknown",
+]
+
 DEFAULT_TIMEOUT_MS = 5000
+DEFAULT_MAX_STEPS = 200_000
 
-HitPolicy: TypeAlias = Literal["unique", "first", "all"]
-IntCmpOp: TypeAlias = Literal["=", "!=", "<", "<=", ">", ">="]
-SmtVerdict: TypeAlias = Literal["sat", "unsat", "unknown"]
-
-_VALID_HIT_POLICIES = frozenset({"unique", "first", "all"})
-_VALID_DIRECTIVE_KEYS = frozenset({"hit_policy", "inputs", "outputs"})
-_INT_LITERAL_RE = re.compile(r"^[+-]?\d+$")
-_INT_RANGE_RE = re.compile(r"^([+-]?\d+)\s*\.\.\s*([+-]?\d+)$")
-_ENUM_LITERAL_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./:-]*$")
+_INT_LITERAL_RE = re.compile(r"^-?(?:0|[1-9]\d*|0\d+)$")
+_INT_RANGE_RE = re.compile(r"^(-?(?:0|[1-9]\d*|0\d+))\.\.(-?(?:0|[1-9]\d*|0\d+))$")
+_DOMAIN_INT_BOUNDS_RE = re.compile(r"^int\((-?\d+)?\.\.(-?\d+)?\)$", re.IGNORECASE)
+_DOMAIN_ENUM_RE = re.compile(r"^enum\((.*)\)$", re.IGNORECASE)
+_ENUM_LITERAL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_META_START_RE = re.compile(
+    r"^<!--\s*decision-table\s*:(.*)$", re.DOTALL | re.IGNORECASE
+)
+_KEY_START_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*=")
 _SEPARATOR_CELL_RE = re.compile(r"^:?-{1,}:?$")
-_FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
-_FENCE_CLOSE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
-_META_START_RE = re.compile(r"^<!--\s*decision-table\s*:(.*)$", re.DOTALL)
-_KEY_START_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=")
-_DOMAIN_INT_BOUNDS_RE = re.compile(r"^int\(\s*([+-]?\d+)?\s*\.\.\s*([+-]?\d+)?\s*\)$")
-_DOMAIN_ENUM_RE = re.compile(r"^enum\((.*)\)$", re.DOTALL)
-_DISALLOWED_BARE_WORDS = frozenset({"and", "or", "not"})
+
+_VALID_DIRECTIVE_KEYS = frozenset({"hit_policy", "inputs", "outputs"})
 _BOOL_LITERALS = frozenset({"true", "false"})
 _TRI_LITERALS = frozenset({"true", "false", "unknown"})
+_DISALLOWED_BARE_WORDS = frozenset({"and", "or", "not", "xor", "null", "none"})
 
 
 class InputError(Exception):
-    """Raised when input files, CLI flags, table syntax, or predicates are invalid."""
+    """Raised when an input file, Markdown table, metadata, or predicate is invalid."""
 
 
-class SolverError(Exception):
-    """Raised when Z3 execution fails or emits malformed output."""
+def read_source_text(source: str) -> str:
+    """Read UTF-8 text from a regular file path or '-' stdin within MAX_BYTES."""
+    try:
+        return _io_read_source_text(source, max_bytes=MAX_BYTES)
+    except IoError as error:
+        raise InputError(str(error)) from error
 
 
 @dataclass(frozen=True)
 class BoolDomain:
-    """Two-valued boolean domain (true, false)."""
+    kind: Literal["bool"] = "bool"
 
 
 @dataclass(frozen=True)
 class TriDomain:
-    """Three-valued Kleene domain (true, false, unknown)."""
+    kind: Literal["tri"] = "tri"
 
 
 @dataclass(frozen=True)
 class IntDomain:
-    """Integer domain with optional inclusive lower and upper bounds."""
-
     lo: int | None = None
     hi: int | None = None
+    kind: Literal["int"] = "int"
 
     def __post_init__(self) -> None:
         if self.lo is not None and self.hi is not None and self.lo > self.hi:
             raise InputError(
-                f"invalid int domain bounds {self.lo}..{self.hi}: lower bound exceeds upper bound"
+                f"int domain lower bound exceeds upper bound: {self.lo} > {self.hi}"
             )
 
 
 @dataclass(frozen=True)
 class EnumDomain:
-    """Finite enumeration domain with distinct literal names."""
-
     values: tuple[str, ...]
+    kind: Literal["enum"] = "enum"
 
     def __post_init__(self) -> None:
         if not self.values:
             raise InputError("enum domain must contain at least one value")
         if len(set(self.values)) != len(self.values):
-            raise InputError(f"enum domain contains duplicate values: {self.values}")
+            raise InputError(f"duplicate enum domain values: {self.values!r}")
 
 
-Domain: TypeAlias = BoolDomain | TriDomain | IntDomain | EnumDomain
+Domain = BoolDomain | TriDomain | IntDomain | EnumDomain
 
 
 @dataclass(frozen=True)
 class Wildcard:
-    """Matches every value in a column domain."""
+    kind: Literal["wildcard"] = "wildcard"
 
 
 @dataclass(frozen=True)
 class Eq:
-    """Matches an exact literal value."""
-
     value: str
+    kind: Literal["eq"] = "eq"
 
 
 @dataclass(frozen=True)
 class Neq:
-    """Matches any domain value other than the given literal."""
-
     value: str
+    kind: Literal["neq"] = "neq"
 
 
 @dataclass(frozen=True)
 class OneOf:
-    """Matches any literal in a finite set."""
-
     values: tuple[str, ...]
+    kind: Literal["one_of"] = "one_of"
 
 
 @dataclass(frozen=True)
 class IntCmp:
-    """Matches an integer comparison against a constant."""
-
     op: IntCmpOp
     value: int
+    kind: Literal["int_cmp"] = "int_cmp"
 
 
 @dataclass(frozen=True)
 class IntRange:
-    """Matches an inclusive integer interval [lo, hi]."""
-
     lo: int
     hi: int
+    kind: Literal["int_range"] = "int_range"
 
     def __post_init__(self) -> None:
         if self.lo > self.hi:
             raise InputError(
-                f"invalid integer range {self.lo}..{self.hi}: lower bound exceeds upper bound"
+                f"int range lower bound exceeds upper bound: {self.lo} > {self.hi}"
             )
 
 
 @dataclass(frozen=True)
 class AllOf:
-    """Conjunction of predicates in one cell."""
-
     predicates: tuple[CellPred, ...]
+    kind: Literal["all_of"] = "all_of"
 
 
-CellPred: TypeAlias = Wildcard | Eq | Neq | OneOf | IntCmp | IntRange | AllOf
+CellPred = Wildcard | Eq | Neq | OneOf | IntCmp | IntRange | AllOf
 
 
 @dataclass(frozen=True)
 class ColumnSpec:
-    """Input column name paired with its resolved domain."""
-
     name: str
     domain: Domain
 
 
 @dataclass(frozen=True)
 class DecisionRow:
-    """Single parsed decision table rule row."""
-
     line: int
     row_num: int
     inputs: tuple[CellPred, ...]
@@ -161,8 +162,6 @@ class DecisionRow:
 
 @dataclass(frozen=True)
 class DecisionTable:
-    """Validated Markdown decision table ready for SMT compilation."""
-
     table_index: int
     header_line: int
     hit_policy: HitPolicy
@@ -173,25 +172,21 @@ class DecisionTable:
 
 @dataclass(frozen=True)
 class TableFinding:
-    """Verification finding emitted by Z3 checks for a decision table."""
-
     table_index: int
     line: int | None
-    code: str
+    code: FindingCode
     message: str
     witness: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
-class _CommentMeta:
-    line: int
-    hit_policy: HitPolicy | None
-    inputs: dict[str, Domain] | None
-    outputs: tuple[str, ...] | None
+class TableResult:
+    table: DecisionTable
+    findings: tuple[TableFinding, ...]
 
 
 @dataclass(frozen=True)
-class _RawTable:
+class RawTable:
     table_index: int
     header_line: int
     headers: tuple[str, ...]
@@ -201,84 +196,13 @@ class _RawTable:
 
 
 @dataclass(frozen=True)
-class _CompiledTable:
-    table: DecisionTable
-    preamble: tuple[str, ...]
-    domain_assertions: tuple[str, ...]
-    col_vars: tuple[str, ...]
-    var_to_col: dict[str, ColumnSpec]
-    enum_to_ctor: tuple[dict[str, str], ...]
-    ctor_to_enum: dict[str, str]
-    row_exprs: tuple[str, ...]
+class CommentMeta:
+    line: int
+    hit_policy: HitPolicy | None
+    inputs: dict[str, Domain] | None
+    outputs: tuple[str, ...] | None
 
 
-@dataclass(frozen=True)
-class _SmtCheck:
-    kind: str
-    label: str
-    line: int | None
-    assertions: tuple[str, ...]
-
-
-def read_regular_text(path: Path, *, max_bytes: int = MAX_BYTES) -> str:
-    """Read UTF-8 text from a regular, non-symlink file within MAX_BYTES."""
-    try:
-        lstat_info = os.lstat(path)
-    except OSError as error:
-        raise InputError(f"cannot read {path}: {error}") from error
-    if stat.S_ISLNK(lstat_info.st_mode):
-        raise InputError(f"cannot read {path}: symlinks are not supported")
-    if not stat.S_ISREG(lstat_info.st_mode):
-        raise InputError(f"cannot read {path}: not a regular file")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise InputError(
-                f"cannot read {path}: symlinks are not supported"
-            ) from error
-        raise InputError(f"cannot read {path}: {error}") from error
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise InputError(f"cannot read {path}: not a regular file")
-        if st.st_size > max_bytes:
-            raise InputError(f"cannot read {path}: file exceeds {max_bytes} bytes")
-        with os.fdopen(fd, "rb") as stream:
-            fd = -1
-            data = stream.read(max_bytes + 1)
-    except OSError as error:
-        raise InputError(f"cannot read {path}: {error}") from error
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    if len(data) > max_bytes:
-        raise InputError(f"cannot read {path}: file exceeds {max_bytes} bytes")
-    try:
-        return data.decode("utf-8")
-    except UnicodeError as error:
-        raise InputError(f"cannot decode UTF-8 in {path}: {error}") from error
-
-
-def read_stdin_text(*, max_bytes: int = MAX_BYTES) -> str:
-    """Read UTF-8 text from standard input within MAX_BYTES."""
-    buffer = getattr(sys.stdin, "buffer", None)
-    if buffer is not None:
-        data = buffer.read(max_bytes + 1)
-        if len(data) > max_bytes:
-            raise InputError(f"cannot read stdin: input exceeds {max_bytes} bytes")
-        try:
-            return bytes(data).decode("utf-8")
-        except UnicodeError as error:
-            raise InputError(f"cannot decode UTF-8 from stdin: {error}") from error
-    text = sys.stdin.read(max_bytes + 1)
-    if len(text.encode("utf-8")) > max_bytes:
-        raise InputError(f"cannot read stdin: input exceeds {max_bytes} bytes")
-    return text
-
-
-def _read_source_text(source: str, *, max_bytes: int = MAX_BYTES) -> str:
-    if source == "-":
-        return read_stdin_text(max_bytes=max_bytes)
-    return read_regular_text(Path(source), max_bytes=max_bytes)
+def read_regular_text(path: Path) -> str:
+    """Convenience wrapper reading a Path safely as UTF-8."""
+    return read_source_text(str(path))

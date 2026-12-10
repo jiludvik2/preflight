@@ -1,54 +1,77 @@
 #!/usr/bin/env python3
-"""Discover a runtime catalog, preview explicit model edits, then write a reviewed plan."""
+"""Validate and configure Preflight model-role overrides against a runtime catalog."""
 
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
-from datetime import datetime, timezone
-import hashlib
 import json
 import os
-from pathlib import Path
 import re
-import selectors
 import stat
-import subprocess
 import sys
-import tempfile
-import time
-from typing import Any
-import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-from resolve_model import (
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_SHARED_DIR = Path(__file__).resolve().parent
+if str(_SHARED_DIR) not in sys.path:
+    sys.path.insert(0, str(_SHARED_DIR))
+
+from _preflight_io import (  # noqa: E402
+    IoError,
+    atomic_write_bytes,
+    read_regular_bytes as _io_read_regular_bytes,
+)
+from resolve_model import (  # noqa: E402
     COMPLEXITIES,
+    MAX_BYTES,
     ConfigError as ConfigError,
+    ModelConfig,
+    _as_dict,
+    _nonempty,
     assignment_values,
     default_path,
-    effective_config,
-    mapping,
-    nonempty,
+    merge_configs,
+    parse_config,
+    read_raw_yaml,
     read_yaml as read_yaml,
     yaml,
 )
 
-MAX_BYTES = 2 * 1024 * 1024
 RUNTIMES = ("codex", "claude-code", "antigravity")
-SYSTEM_DIRECTORY_ALIASES = {
-    Path("/tmp"): Path("/private/tmp"),
-    Path("/var"): Path("/private/var"),
-}
+_SYS_ALIASES = {Path("/tmp"): Path("/private/tmp"), Path("/var"): Path("/private/var")}
+_RFC3339_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:[0-5]\d)"
+)
 
 
-def absolute(path: Path) -> Path:
+@dataclass(frozen=True)
+class ConfigureRequest:
+    catalog_path: Path
+    repo: Path
+    scope: str
+    models: dict[str, str]
+    efforts: dict[str, str]
+    user_config: Path | None = None
+    defaults: Path | None = None
+    target: Path | None = None
+    dry_run: bool = False
+
+
+def _abs(path: Path) -> Path:
     return Path(os.path.abspath(path.expanduser()))
 
 
-def regular_path(path: Path) -> None:
-    """Refuse links except verified macOS system directory aliases in ancestors."""
+def check_regular_path(path: Path) -> None:
+    """Refuse links except verified macOS /tmp and /var ancestor aliases."""
     for part in reversed((path, *path.parents)):
         if part.is_symlink() and not (
-            part != path and SYSTEM_DIRECTORY_ALIASES.get(part) == part.resolve()
+            part != path and _SYS_ALIASES.get(part) == part.resolve()
         ):
             raise ConfigError(f"symlinks are not supported: {part}")
         if part.exists() and part != path and not part.is_dir():
@@ -57,582 +80,349 @@ def regular_path(path: Path) -> None:
         raise ConfigError(f"not a regular file: {path}")
 
 
-def file_bytes(path: Path) -> bytes | None:
-    regular_path(path)
+def read_regular_bytes(path: Path) -> bytes | None:
+    check_regular_path(path)
     if not path.exists():
         return None
-    if path.stat().st_size > MAX_BYTES:
-        raise ConfigError(f"file exceeds {MAX_BYTES} bytes: {path}")
-    data = path.read_bytes()
-    if len(data) > MAX_BYTES:
-        raise ConfigError(f"file exceeds {MAX_BYTES} bytes: {path}")
-    return data
-
-
-def snapshot(path: Path) -> dict[str, Any]:
-    value = file_bytes(path)
-    return {
-        "path": str(path),
-        "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
-    }
-
-
-def read_json(path: Path) -> dict[str, Any]:
-    value = file_bytes(path)
-    if value is None:
-        raise ConfigError(f"file does not exist: {path}")
     try:
-        return mapping(json.loads(value), "JSON document")
-    except (ValueError, UnicodeError) as error:
-        raise ConfigError(f"invalid JSON document: {path}") from error
+        return _io_read_regular_bytes(path, max_bytes=MAX_BYTES)
+    except IoError as error:
+        raise ConfigError(str(error)) from error
 
 
-def _validate_observed_at(raw_value: Any) -> None:
-    observed_at = nonempty(raw_value, "catalog.observed_at")
-    try:
-        if (
-            re.fullmatch(
-                r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:[0-5]\d)",
-                observed_at,
-            )
-            is None
-        ):
-            raise ValueError("not RFC3339")
-        timestamp = datetime.fromisoformat(
-            observed_at[:-1] + "+00:00" if observed_at[-1] in "Zz" else observed_at
+def _parse_observed_at(raw_obs: object) -> str:
+    obs = _nonempty(raw_obs, "catalog.observed_at")
+    if _RFC3339_RE.fullmatch(obs) is None:
+        raise ConfigError(
+            "catalog.observed_at must be a timezone-aware RFC3339 timestamp"
         )
-        if timestamp.utcoffset() is None:
-            raise ValueError("timezone is required")
+    try:
+        ts = datetime.fromisoformat(obs[:-1] + "+00:00" if obs[-1] in "Zz" else obs)
     except ValueError as error:
         raise ConfigError(
             "catalog.observed_at must be a timezone-aware RFC3339 timestamp"
         ) from error
-
-
-def _catalog_model_entry(entry: Any, runtime: str) -> tuple[str, set[str] | None]:
-    record = mapping(entry, "catalog model")
-    selector = nonempty(record.get("selector"), "model.selector")
-    reasoning_effort_unsupported = record.get("reasoning_effort_unsupported", False)
-    if (
-        "reasoning_effort_unsupported" in record
-        and type(reasoning_effort_unsupported) is not bool
-    ):
+    if ts.utcoffset() is None:
         raise ConfigError(
-            f"model {selector!r} reasoning_effort_unsupported must be a boolean"
+            "catalog.observed_at must be a timezone-aware RFC3339 timestamp"
         )
-    if reasoning_effort_unsupported is True:
-        if runtime != "antigravity":
-            raise ConfigError(
-                f"model {selector!r}: only tier-only runtimes such as antigravity may set reasoning_effort_unsupported"
-            )
-        if (
-            "supported_reasoning_efforts" in record
-            and record["supported_reasoning_efforts"] != []
-        ):
-            raise ConfigError(
-                f"model {selector!r} cannot combine reasoning_effort_unsupported with supported_reasoning_efforts"
-            )
-        return selector, None
-    efforts = record.get("supported_reasoning_efforts")
-    if not isinstance(efforts, list):
-        raise ConfigError(
-            f"model {selector!r} needs explicit supported_reasoning_efforts"
-        )
-    return selector, {nonempty(effort, "reasoning effort") for effort in efforts}
+    return obs
 
 
-def catalog_models(catalog: dict[str, Any]) -> dict[str, set[str] | None]:
-    if type(catalog.get("version")) is not int or catalog["version"] != 1:
+def _read_catalog(path: Path) -> tuple[str, str, dict[str, set[str] | None]]:
+    raw_bytes = read_regular_bytes(path)
+    if raw_bytes is None:
+        raise ConfigError(f"file does not exist: {path}")
+    try:
+        cat = _as_dict(json.loads(raw_bytes), "JSON document")
+    except (ValueError, UnicodeError) as error:
+        raise ConfigError(f"invalid JSON document: {path}") from error
+    if type(cat.get("version")) is not int or cat["version"] != 1:
         raise ConfigError("catalog.version must be 1")
-    runtime = catalog.get("runtime")
+    runtime = cat.get("runtime")
     if not isinstance(runtime, str) or runtime not in RUNTIMES:
         raise ConfigError(f"catalog.runtime must be one of: {', '.join(RUNTIMES)}")
-    _validate_observed_at(catalog.get("observed_at"))
-    provenance = nonempty(catalog.get("provenance"), "catalog.provenance")
-    if provenance not in ("codex-app-server", "user-confirmed"):
+    obs = _parse_observed_at(cat.get("observed_at"))
+    prov = _nonempty(cat.get("provenance"), "catalog.provenance")
+    if prov not in ("codex-app-server", "user-confirmed"):
         raise ConfigError(
             "catalog.provenance must be codex-app-server or user-confirmed"
         )
-    if runtime in ("claude-code", "antigravity") and provenance != "user-confirmed":
-        runtime_label = "Claude" if runtime == "claude-code" else "Antigravity"
+    if runtime in ("claude-code", "antigravity") and prov != "user-confirmed":
+        label = "Claude" if runtime == "claude-code" else "Antigravity"
         raise ConfigError(
-            f"{runtime_label} catalogs must be user-confirmed in the target runtime"
+            f"{label} catalogs must be user-confirmed in the target runtime"
         )
-    models = catalog.get("models")
-    if not isinstance(models, list) or not models:
+    models_raw = cat.get("models")
+    if not isinstance(models_raw, list) or not models_raw:
         raise ConfigError("catalog.models must be a nonempty list")
-    result: dict[str, set[str] | None] = {}
-    for entry in models:
-        selector, supported = _catalog_model_entry(entry, runtime)
-        if selector in result:
-            raise ConfigError(f"duplicate catalog selector: {selector!r}")
-        result[selector] = supported
-    return result
+    available: dict[str, set[str] | None] = {}
+    for entry in models_raw:
+        sel, supported = _catalog_entry(entry, runtime)
+        if sel in available:
+            raise ConfigError(f"duplicate catalog selector: {sel!r}")
+        available[sel] = supported
+    return runtime, obs, available
 
 
-class CodexCatalog:
-    """A bounded JSON-lines app-server session; it never creates a thread or turn."""
-
-    def __init__(self, process: subprocess.Popen[bytes], timeout: float) -> None:
-        self.process = process
-        self.deadline = time.monotonic() + timeout
-        self.buffer = b""
-        self.received = 0
-        self.selector = selectors.DefaultSelector()
-        assert process.stdout is not None
-        self.selector.register(process.stdout, selectors.EVENT_READ)
-
-    def close(self) -> None:
-        self.selector.close()
-
-    def send(
-        self, method: str, params: dict[str, Any] | None, request_id: int | None
-    ) -> None:
-        message: dict[str, Any] = {"method": method}
-        if params is not None:
-            message["params"] = params
-        if request_id is not None:
-            message["id"] = request_id
-        assert self.process.stdin is not None
-        try:
-            self.process.stdin.write(json.dumps(message).encode() + b"\n")
-            self.process.stdin.flush()
-        except (BrokenPipeError, OSError) as error:
-            raise ConfigError("Codex app-server closed its input") from error
-
-    def response(self, request_id: int) -> dict[str, Any]:
-        while True:
-            if b"\n" in self.buffer:
-                line, self.buffer = self.buffer.split(b"\n", 1)
-                try:
-                    message = mapping(json.loads(line), "app-server message")
-                except (ValueError, UnicodeError, ConfigError) as error:
-                    raise ConfigError(
-                        "Codex app-server returned an invalid message"
-                    ) from error
-                if message.get("id") != request_id:
-                    continue
-                if "error" in message:
-                    raise ConfigError(
-                        "Codex app-server rejected the catalog request; check CLI login and version"
-                    )
-                return mapping(message.get("result"), "app-server result")
-            remaining = self.deadline - time.monotonic()
-            if remaining <= 0 or not self.selector.select(remaining):
-                raise ConfigError("Codex model discovery timed out")
-            assert self.process.stdout is not None
-            chunk = os.read(self.process.stdout.fileno(), 65536)
-            if not chunk:
-                raise ConfigError(
-                    "Codex app-server exited before completing model discovery"
-                )
-            self.received += len(chunk)
-            if self.received > MAX_BYTES:
-                raise ConfigError("Codex model discovery exceeded its output limit")
-            self.buffer += chunk
-
-
-def discover_codex(timeout: float = 15.0) -> dict[str, Any]:
-    try:
-        process = subprocess.Popen(
-            ["codex", "app-server", "--listen", "stdio://"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-    except OSError as error:
+def _catalog_entry(entry: object, runtime: str) -> tuple[str, set[str] | None]:
+    rec = _as_dict(entry, "catalog model")
+    sel = _nonempty(rec.get("selector"), "model.selector")
+    unsup = rec.get("reasoning_effort_unsupported", False)
+    if "reasoning_effort_unsupported" in rec and type(unsup) is not bool:
         raise ConfigError(
-            "cannot start codex app-server; install and sign into the target Codex CLI"
-        ) from error
-    session = CodexCatalog(process, timeout)
-    try:
-        session.send(
-            "initialize", {"clientInfo": {"name": "preflight", "version": "0.1.0"}}, 0
+            f"model {sel!r} reasoning_effort_unsupported must be a boolean"
         )
-        session.response(0)
-        session.send("initialized", None, None)
-        records = []
-        cursor: str | None = None
-        cursors: set[str] = set()
-        request_id = 1
-        while True:
-            session.send("model/list", {"cursor": cursor}, request_id)
-            result = session.response(request_id)
-            entries = result.get("data")
-            if not isinstance(entries, list):
-                raise ConfigError("Codex model/list did not return a model list")
-            for entry in entries:
-                record = mapping(entry, "Codex model")
-                selector = nonempty(
-                    record.get("model") or record.get("id"), "Codex model selector"
-                )
-                supported = record.get("supportedReasoningEfforts", [])
-                if not isinstance(supported, list):
-                    raise ConfigError(
-                        "Codex model has no explicit reasoning effort capabilities"
-                    )
-                efforts = [
-                    nonempty(
-                        mapping(item, "Codex effort").get("reasoningEffort"),
-                        "Codex reasoning effort",
-                    )
-                    for item in supported
-                ]
-                records.append(
-                    {"selector": selector, "supported_reasoning_efforts": efforts}
-                )
-            cursor = result.get("nextCursor")
-            if cursor is None:
-                break
-            if not isinstance(cursor, str) or not cursor or cursor in cursors:
-                raise ConfigError(
-                    "Codex model/list returned an invalid pagination cursor"
-                )
-            cursors.add(cursor)
-            request_id += 1
-        catalog = {
-            "version": 1,
-            "runtime": "codex",
-            "observed_at": datetime.now(timezone.utc).isoformat(),
-            "provenance": "codex-app-server",
-            "models": records,
-        }
-        catalog_models(catalog)
-        return catalog
-    finally:
-        session.close()
-        if process.stdin is not None:
-            process.stdin.close()
-        try:
-            process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            process.terminate()
-            try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        if process.stdout is not None:
-            process.stdout.close()
+    if unsup:
+        if runtime != "antigravity":
+            raise ConfigError(
+                f"model {sel!r}: only tier-only runtimes such as antigravity may set reasoning_effort_unsupported"
+            )
+        if (
+            "supported_reasoning_efforts" in rec
+            and rec["supported_reasoning_efforts"] != []
+        ):
+            raise ConfigError(
+                f"model {sel!r} cannot combine reasoning_effort_unsupported with supported_reasoning_efforts"
+            )
+        return sel, None
+    effs = rec.get("supported_reasoning_efforts")
+    if not isinstance(effs, list):
+        raise ConfigError(f"model {sel!r} needs explicit supported_reasoning_efforts")
+    return sel, {_nonempty(e, "reasoning effort") for e in effs}
 
 
-def edits(values: list[str], context: str) -> dict[str, str]:
-    result = {}
-    for value in values:
-        key, separator, entry = value.partition("=")
-        if not separator or not key or not entry or key in result:
+def parse_edits(values: list[str], context: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for val in values:
+        k, sep, entry = val.partition("=")
+        if not sep or not k or not entry or k in result:
             raise ConfigError(f"{context} expects distinct name=value edits")
-        result[key] = entry
+        result[k] = entry
     return result
 
 
-def change_config(
-    shipped: dict[str, Any],
-    original: dict[str, Any],
+def _clone_dict(obj: object) -> object:
+    if isinstance(obj, dict):
+        return {k: _clone_dict(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_clone_dict(x) for x in obj]
+    return obj
+
+
+def _apply_edits(
+    base_cfg: ModelConfig,
+    original: dict[str, object],
     models: dict[str, str],
     efforts: dict[str, str],
-) -> dict[str, Any]:
-    proposed = deepcopy(original)
-    aliases = effective_config(shipped, proposed)["models"]
+) -> dict[str, object]:
+    raw_copy = _clone_dict(original)
+    proposed = _as_dict(raw_copy, "proposed configuration")
+    base_merged = merge_configs(base_cfg, parse_config(proposed, "override", base_cfg))
     for alias, selector in sorted(models.items()):
-        if alias not in aliases:
+        if alias not in base_merged.models:
             raise ConfigError(f"unknown model alias: {alias!r}")
-        proposed.setdefault("models", {})[alias] = nonempty(selector, "model selector")
+        models_tbl = _as_dict(proposed.get("models", {}), "override.models")
+        models_tbl[alias] = _nonempty(selector, "model selector")
+        proposed["models"] = models_tbl
     for path, effort in sorted(efforts.items()):
         parts = path.split(".")
         if parts[-1] != "reasoning_effort" or len(parts) < 2:
             raise ConfigError("effort edits must name an exact reasoning_effort leaf")
-        entry = proposed
+        cur: dict[str, object] = proposed
         for part in parts[:-1]:
-            entry = mapping(entry.setdefault(part, {}), "effort edit path")
-        entry[parts[-1]] = nonempty(effort, "reasoning effort")
-    effective_config(shipped, proposed)
+            nxt = cur.get(part)
+            child: dict[str, object] = (
+                {} if nxt is None else _as_dict(nxt, "effort edit path")
+            )
+            cur[part] = child
+            cur = child
+        cur[parts[-1]] = _nonempty(effort, "reasoning effort")
+    parse_config(proposed, "override", base_cfg)
     return proposed
 
 
-def checked_assignments(
-    shipped: dict[str, Any], proposed: dict[str, Any], catalog: dict[str, Any]
-) -> list[dict[str, Any]]:
-    available = catalog_models(catalog)
-    assignments = []
-    config = effective_config(shipped, proposed)
-    for workflow, block in config["workflows"].items():
-        for role in block["roles"]:
-            for complexity in (None, *COMPLEXITIES):
-                model, alias, effort = assignment_values(
-                    config, workflow, role, complexity
-                )
-                context = f"{workflow}/{role}/{complexity or 'unspecified'}"
+def _check_assignments(
+    cfg: ModelConfig, available: dict[str, set[str] | None]
+) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for wf, roles in cfg.workflows.items():
+        for role in roles:
+            for comp in (None, *COMPLEXITIES):
+                model, alias, effort = assignment_values(cfg, wf, role, comp)
+                ctx = f"{wf}/{role}/{comp or 'unspecified'}"
                 if model not in available:
                     raise ConfigError(
-                        f"{context}: selector {model!r} is absent from the catalog"
+                        f"{ctx}: selector {model!r} is absent from the catalog"
                     )
-                supported_efforts = available[model]
-                if supported_efforts is not None and effort not in supported_efforts:
+                if (sup := available[model]) is not None and effort not in sup:
                     raise ConfigError(
-                        f"{context}: selector {model!r} does not support effort {effort!r}"
+                        f"{ctx}: selector {model!r} does not support effort {effort!r}"
                     )
-                assignments.append(
+                rows.append(
                     {
-                        "workflow": workflow,
+                        "workflow": wf,
                         "role": role,
-                        "complexity": complexity,
+                        "complexity": comp,
                         "model": model,
                         "alias": alias,
                         "reasoning_effort": effort,
                     }
                 )
-    return assignments
+    return rows
 
 
-def preview(
-    catalog_path: Path,
-    repo: Path,
-    scope: str,
-    models: dict[str, str],
-    efforts: dict[str, str],
-    *,
-    user_config: Path | None = None,
-    defaults: Path | None = None,
-    target: Path | None = None,
-) -> dict[str, Any]:
-    if not repo.is_dir():
-        raise ConfigError(f"repository directory does not exist: {repo}")
-    if scope not in ("project", "user"):
+@contextmanager
+def _writer_lock(target: Path) -> Iterator[None]:
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    check_regular_path(target)
+    lock = target.with_name(f"{target.name}.lock")
+    check_regular_path(lock)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as error:
+        raise ConfigError(f"writer lock exists: {lock}") from error
+    try:
+        os.close(fd)
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _write_if_changed(tgt_p: Path, text: str) -> tuple[str, str | None]:
+    with _writer_lock(tgt_p):
+        cur = read_regular_bytes(tgt_p)
+        prop_b = text.encode("utf-8")
+        if cur is not None and prop_b == cur:
+            return "unchanged", None
+        mode = stat.S_IMODE(tgt_p.stat().st_mode) if cur is not None else 0o600
+        backup: str | None = None
+        if cur is not None:
+            bak_p = tgt_p.with_name(f"{tgt_p.name}.bak.{os.getpid()}")
+            atomic_write_bytes(bak_p, cur, mode=0o600)
+            backup = str(bak_p)
+        atomic_write_bytes(tgt_p, prop_b, mode=mode)
+        return "written", backup
+
+
+def _resolve_paths_for(
+    req: ConfigureRequest,
+) -> tuple[Path, Path, Path, Path, Path, Path]:
+    if not req.repo.is_dir():
+        raise ConfigError(f"repository directory does not exist: {req.repo}")
+    if req.scope not in ("project", "user"):
         raise ConfigError("scope must be project or user")
-    repo = absolute(repo)
-    catalog_path = absolute(catalog_path)
-    shipped_path = absolute(defaults or default_path())
-    user_path = absolute(
-        user_config or Path.home() / ".config/preflight/model-roles.yaml"
-    )
-    project_path = repo / ".preflight/model-roles.yaml"
-    target_path = absolute(
-        target or (project_path if scope == "project" else user_path)
-    )
-    if target_path in (shipped_path, catalog_path):
+    if yaml is None:
+        raise ConfigError("PyYAML is required to configure model roles")
+    repo, cat_p = _abs(req.repo), _abs(req.catalog_path)
+    def_p = _abs(req.defaults or default_path())
+    user_p = _abs(req.user_config or Path.home() / ".config/preflight/model-roles.yaml")
+    proj_p = repo / ".preflight/model-roles.yaml"
+    tgt_p = _abs(req.target or (proj_p if req.scope == "project" else user_p))
+    if tgt_p in (def_p, cat_p):
         raise ConfigError(
             "configuration target must be separate from defaults and catalog"
         )
-    paths = [shipped_path, catalog_path, target_path]
-    inherited = scope == "project" and file_bytes(target_path) is None
-    if inherited:
-        paths.append(user_path)
-    if scope == "user":
-        paths.append(project_path)
-    sources = [snapshot(path) for path in dict.fromkeys(paths)]
-    catalog = read_json(catalog_path)
-    shipped = read_yaml(shipped_path)
-    original_path = user_path if inherited else target_path
-    original = (
-        read_yaml(original_path)
-        if file_bytes(original_path) is not None
+    return repo, cat_p, def_p, user_p, proj_p, tgt_p
+
+
+def run_configure(req: ConfigureRequest) -> dict[str, object]:
+    """Validate catalog & edits, compute assignments, and optionally write atomically."""
+    repo, cat_p, def_p, user_p, proj_p, tgt_p = _resolve_paths_for(req)
+    runtime, obs, available = _read_catalog(cat_p)
+    base_cfg = parse_config(read_raw_yaml(def_p), str(def_p))
+    inherited = req.scope == "project" and read_regular_bytes(tgt_p) is None
+    user_bytes = read_regular_bytes(user_p) if inherited else None
+    orig_bytes = read_regular_bytes(tgt_p)
+    src_path = user_p if inherited and user_bytes is not None else tgt_p
+    orig_yaml: dict[str, object] = (
+        read_raw_yaml(src_path)
+        if read_regular_bytes(src_path) is not None
         else {"version": 2}
     )
-    proposed = change_config(shipped, original, models, efforts)
-    assignments = checked_assignments(shipped, proposed, catalog)
-    original_bytes = file_bytes(target_path)
-    if yaml is None:
-        raise ConfigError("PyYAML is required to configure model roles")
+    proposed = _apply_edits(base_cfg, orig_yaml, req.models, req.efforts)
+    eff = merge_configs(base_cfg, parse_config(proposed, "override", base_cfg))
+    assignments = _check_assignments(eff, available)
+    assert yaml is not None
     text = (
-        original_bytes.decode("utf-8")
-        if proposed == original and original_bytes is not None
+        orig_bytes.decode("utf-8")
+        if proposed == orig_yaml and orig_bytes is not None
         else yaml.safe_dump(proposed, sort_keys=False)
     )
     warnings = [
-        "Catalog availability was observed at "
-        + catalog["observed_at"]
-        + "; write does not refresh availability or switch runtimes."
+        f"Catalog availability was observed at {obs}; write does not refresh availability or switch runtimes."
     ]
-    if original_bytes is not None and text.encode() != original_bytes:
+    if orig_bytes is not None and text.encode() != orig_bytes:
         warnings.append(
             "Writing normalizes YAML formatting and comments; original bytes will be backed up."
         )
-    if inherited and file_bytes(user_path) is not None:
+    if inherited and user_bytes is not None:
         warnings.append(
             "The new project file includes the current user override, preserving its customization."
         )
-    if scope == "user" and file_bytes(project_path) is not None:
+    if req.scope == "user" and read_regular_bytes(proj_p) is not None:
         warnings.append(
             "This repository has a project override which shadows the user configuration."
         )
-    if catalog["runtime"] == "antigravity" and any(
-        supported_efforts is None
-        for supported_efforts in catalog_models(catalog).values()
-    ):
+    if runtime == "antigravity" and any(v is None for v in available.values()):
         warnings.append(
             "Runtime antigravity does not accept reasoning_effort; dispatch omits reasoning_effort and applies only the model selector."
         )
-    if sources != [snapshot(Path(source["path"])) for source in sources]:
-        raise ConfigError("configuration inputs changed during preview; retry")
+    status, backup = (
+        ("dry-run", None) if req.dry_run else _write_if_changed(tgt_p, text)
+    )
     return {
         "version": 1,
-        "runtime": catalog["runtime"],
+        "status": status,
+        "runtime": runtime,
         "repo": str(repo),
-        "scope": scope,
-        "catalog_path": str(catalog_path),
-        "defaults_path": str(shipped_path),
-        "user_config": str(user_path),
-        "target": str(target_path),
-        "sources": sources,
-        "models": models,
-        "efforts": efforts,
+        "scope": req.scope,
+        "defaults_path": str(def_p),
+        "target": str(tgt_p),
+        "backup": backup,
         "proposed_yaml": text,
         "assignments": assignments,
         "warnings": warnings,
     }
 
 
-def exclusive_json(path: Path, value: dict[str, Any]) -> None:
-    regular_path(path)
-    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
-    with path.open("xb") as output:
-        output.write(data)
-
-
-def write_plan(plan_path: Path, catalog_path: Path) -> dict[str, Any]:
-    plan = read_json(absolute(plan_path))
-    if plan.get("version") != 1 or plan.get("catalog_path") != str(
-        absolute(catalog_path)
-    ):
-        raise ConfigError("plan version or catalog path does not match")
-    sources = plan.get("sources")
-    if not isinstance(sources, list):
-        raise ConfigError("invalid plan sources")
-    for source in sources:
-        record = mapping(source, "plan source")
-        if record != snapshot(Path(nonempty(record.get("path"), "source path"))):
-            raise ConfigError(
-                "a catalog, default, or configuration input changed; preview again"
-            )
-    reconstructed = preview(
-        absolute(catalog_path),
-        Path(nonempty(plan.get("repo"), "plan.repo")),
-        nonempty(plan.get("scope"), "plan.scope"),
-        mapping(plan.get("models"), "plan.models"),
-        mapping(plan.get("efforts"), "plan.efforts"),
-        user_config=Path(nonempty(plan.get("user_config"), "plan.user_config")),
-        defaults=Path(nonempty(plan.get("defaults_path"), "plan.defaults_path")),
-        target=Path(nonempty(plan.get("target"), "plan.target")),
-    )
-    if reconstructed != plan:
-        raise ConfigError(
-            "plan does not match the current inputs and explicit edits; preview again"
-        )
-    target = Path(plan["target"])
-    desired = plan["proposed_yaml"].encode("utf-8")
-    original = file_bytes(target)
-    if original == desired:
-        if sources != [snapshot(Path(source["path"])) for source in sources]:
-            raise ConfigError(
-                "configuration inputs changed before writing; preview again"
-            )
-        return {"status": "unchanged", "target": str(target)}
-    target.parent.mkdir(parents=True, exist_ok=True)
-    regular_path(target)
-    lock = target.with_name(target.name + ".lock")
-    try:
-        lock_fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as error:
-        raise ConfigError(
-            f"configuration writer lock exists: {lock}; inspect it before retrying"
-        ) from error
-    temporary: Path | None = None
-    backup: Path | None = None
-    try:
-        os.close(lock_fd)
-        for source in sources:
-            if source != snapshot(Path(source["path"])):
-                raise ConfigError(
-                    "configuration inputs changed before writing; preview again"
-                )
-        mode = stat.S_IMODE(target.stat().st_mode) if original is not None else 0o600
-        fd, name = tempfile.mkstemp(prefix=".preflight-models-", dir=target.parent)
-        temporary = Path(name)
-        with os.fdopen(fd, "wb") as output:
-            os.fchmod(output.fileno(), mode)
-            output.write(desired)
-            output.flush()
-            os.fsync(output.fileno())
-        if original is None:
-            os.link(temporary, target)
-        else:
-            backup = target.with_name(target.name + ".bak-" + uuid.uuid4().hex)
-            with backup.open("xb") as output:
-                os.chmod(backup, mode)
-                output.write(original)
-                output.flush()
-                os.fsync(output.fileno())
-            if file_bytes(target) != original:
-                raise ConfigError("target changed before replacement; preview again")
-            os.replace(temporary, target)
-        return {
-            "status": "written",
-            "target": str(target),
-            "backup": str(backup) if backup else None,
-        }
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-        lock.unlink()
-
-
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    discover = commands.add_parser("discover")
-    discover.add_argument("--runtime", required=True, choices=RUNTIMES)
-    discover.add_argument("--output", required=True, type=Path)
-    configure = commands.add_parser("preview")
-    configure.add_argument("--catalog", required=True, type=Path)
-    configure.add_argument("--repo", required=True, type=Path)
-    configure.add_argument("--scope", required=True, choices=("project", "user"))
-    configure.add_argument("--model", action="append", default=[])
-    configure.add_argument("--effort", action="append", default=[])
-    configure.add_argument("--plan", required=True, type=Path)
-    configure.add_argument("--user-config", type=Path)
-    configure.add_argument("--defaults", type=Path)
-    configure.add_argument("--target", type=Path)
-    write = commands.add_parser("write")
-    write.add_argument("--plan", required=True, type=Path)
-    write.add_argument("--catalog", required=True, type=Path)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--catalog", required=True, type=Path, help="validated runtime catalog JSON"
+    )
+    parser.add_argument(
+        "--repo", required=True, type=Path, help="target project repository root"
+    )
+    parser.add_argument(
+        "--scope",
+        required=True,
+        choices=("project", "user"),
+        help="override target scope",
+    )
+    parser.add_argument(
+        "--model", action="append", default=[], help="alias=selector override"
+    )
+    parser.add_argument(
+        "--effort", action="append", default=[], help="dotted reasoning_effort override"
+    )
+    parser.add_argument(
+        "--user-config", type=Path, help="override ~/.config/preflight/model-roles.yaml"
+    )
+    parser.add_argument(
+        "--defaults", type=Path, help="override shipped model-roles.default.yaml"
+    )
+    parser.add_argument("--target", type=Path, help="override output YAML path")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate and print preview without writing",
+    )
+    parser.add_argument(
+        "--json", dest="as_json", action="store_true", help="emit JSON result"
+    )
+    args = parser.parse_args(argv)
     try:
-        if args.command == "discover":
-            if args.runtime == "claude-code":
-                raise ConfigError(
-                    "automatic Claude Code discovery is unavailable; provide a user-confirmed JSON catalog from the target runtime's model picker with explicit effort capabilities"
-                )
-            if args.runtime == "antigravity":
-                raise ConfigError(
-                    "automatic Antigravity discovery is unavailable; provide a user-confirmed JSON catalog of supported subagent tiers (such as inherit, pro, flash, flash_lite) with explicit supported_reasoning_efforts or reasoning_effort_unsupported: true"
-                )
-            result = discover_codex()
-            exclusive_json(absolute(args.output), result)
-        elif args.command == "preview":
-            result = preview(
-                args.catalog,
-                args.repo,
-                args.scope,
-                edits(args.model, "--model"),
-                edits(args.effort, "--effort"),
+        res = run_configure(
+            ConfigureRequest(
+                catalog_path=args.catalog,
+                repo=args.repo,
+                scope=args.scope,
+                models=parse_edits(args.model, "--model"),
+                efforts=parse_edits(args.effort, "--effort"),
                 user_config=args.user_config,
                 defaults=args.defaults,
                 target=args.target,
+                dry_run=args.dry_run,
             )
-            if absolute(args.plan) in {
-                Path(source["path"]) for source in result["sources"]
-            }:
-                raise ConfigError(
-                    "plan output must be separate from all configuration inputs"
-                )
-            exclusive_json(absolute(args.plan), result)
-        else:
-            result = write_plan(args.plan, args.catalog)
+        )
     except (ConfigError, OSError, UnicodeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    print(json.dumps(result, indent=2, sort_keys=True))
+    if args.as_json or args.dry_run:
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        print(f"{res['status']} {res['target']}")
     return 0
 
 

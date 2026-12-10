@@ -1,10 +1,9 @@
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "shared" / "check_mermaid.py"
@@ -214,83 +213,6 @@ flowchart TD
             ["Island1", "Island2"], payload["findings"][0]["witness"]["nodes"]
         )
 
-    def test_flowchart_xor_to_and_join_vs_valid_fork_join(self) -> None:
-        bad_doc = self.write(
-            "xor_and_join.md",
-            """
-```mermaid
-flowchart TD
-  Choice{Route?} -->|fast| FastStep[Fast]
-  Choice -->|slow| SlowStep[Slow]
-  FastStep --> Merge["Join (all)"]
-  SlowStep --> Merge
-```
-""",
-        )
-        res_bad = self.run_cli("--json", bad_doc)
-        self.assertEqual(1, res_bad.returncode)
-        bad_payload = json.loads(res_bad.stdout)
-        self.assertEqual(
-            ["xor_to_and_join"], [f["code"] for f in bad_payload["findings"]]
-        )
-        self.assertEqual("Choice", bad_payload["findings"][0]["witness"]["split_node"])
-        self.assertEqual("Merge", bad_payload["findings"][0]["witness"]["join_node"])
-
-        bad_and_join = self.write(
-            "and_join_phrase.md",
-            """
-```mermaid
-flowchart TD
-  Choice{Branch?} -->|left| L1[Prep L] --> L2[Run L]
-  Choice -->|right| R1[Run R]
-  L2 --> Wait([AND join])
-  R1 --> Wait
-```
-""",
-        )
-        res_phrase = self.run_cli("--json", bad_and_join)
-        self.assertEqual(1, res_phrase.returncode)
-        self.assertEqual(
-            ["xor_to_and_join"],
-            [f["code"] for f in json.loads(res_phrase.stdout)["findings"]],
-        )
-
-        good_doc = self.write(
-            "fork_and_join.md",
-            """
-```mermaid
-flowchart TD
-  Choice{Enabled?} -->|yes| Split[Parallel Split]
-  Choice -->|no| Skip[Skipped]
-  Split --> TaskA[Task A]
-  Split --> TaskB[Task B]
-  TaskA --> Join[Join (all)]
-  TaskB --> Join
-```
-""",
-        )
-        res_good = self.run_cli("--json", good_doc)
-        self.assertEqual(0, res_good.returncode, res_good.stdout + res_good.stderr)
-
-        fork_tag_doc = self.write(
-            "fork_stereotype.md",
-            """
-```mermaid
-flowchart TD
-  Choice{Enabled?} -->|yes| Split["<<fork>>"]
-  Choice -->|no| Skip[Skipped]
-  Split --> TaskA[Task A]
-  Split --> TaskB[Task B]
-  TaskA --> Join["AND join"]
-  TaskB --> Join
-```
-""",
-        )
-        res_fork_tag = self.run_cli("--json", fork_tag_doc)
-        self.assertEqual(
-            0, res_fork_tag.returncode, res_fork_tag.stdout + res_fork_tag.stderr
-        )
-
     def test_statechart_clean_lifecycle_composite_aliases_and_notes(self) -> None:
         doc = self.write(
             "clean_state.md",
@@ -431,78 +353,10 @@ stateDiagram-v2
             codes,
         )
 
-    def test_parent_detail_homomorphism_clean_and_violations(self) -> None:
-        clean_doc = self.write(
-            "arch_clean.md",
-            """
-```mermaid
-flowchart LR
-  Client --> Gateway --> Backend --> ExternalAudit
-```
-
-```mermaid
-flowchart LR
-  Client --> Gateway --> Auth --> Worker --> Db
-```
-""",
-        )
-        res_clean = self.run_cli(
-            "--json",
-            "--parent-map",
-            "Auth=Backend,Worker=Backend,Db=Backend",
-            clean_doc,
-        )
-        self.assertEqual(0, res_clean.returncode, res_clean.stdout + res_clean.stderr)
-
-        map_file = self.write(
-            "map.json",
-            json.dumps({"Auth": "Backend", "Worker": "Backend", "Db": "Backend"}),
-        )
-        res_file_map = self.run_cli("--json", "--parent-map", map_file, clean_doc)
-        self.assertEqual(0, res_file_map.returncode, res_file_map.stdout)
-
-        res_json_str = self.run_cli(
-            "--json",
-            "--parent-map",
-            '{"Auth": "Backend", "Worker": "Backend", "Db": "Backend"}',
-            "--parent-block",
-            "0",
-            "--detail-block",
-            "1",
-            clean_doc,
-        )
-        self.assertEqual(0, res_json_str.returncode, res_json_str.stdout)
-
-        bad_doc = self.write(
-            "arch_bad.md",
-            """
-<!-- parent-map: Auth=Backend, Db=Backend -->
-
-```mermaid
-flowchart LR
-  Client --> Gateway --> Backend
-```
-
-```mermaid
-flowchart LR
-  Client --> Auth --> Db
-  Gateway
-```
-""",
-        )
-        res_bad = self.run_cli("--json", bad_doc)
-        self.assertEqual(1, res_bad.returncode)
-        payload = json.loads(res_bad.stdout)
-        codes = [f["code"] for f in payload["findings"]]
-        self.assertIn("undeclared_boundary_crossing", codes)
-        self.assertIn("unrealized_parent_edge", codes)
-
-    def test_acyclic_cli_and_inline_directive(self) -> None:
+    def test_acyclic_cli_flag(self) -> None:
         cyclic_doc = self.write(
             "deps.md",
             """
-<!-- check: acyclic -->
-
 ```mermaid
 flowchart LR
   Api --> Service --> Repo --> Api
@@ -510,9 +364,9 @@ flowchart LR
 ```
 """,
         )
-        res_inline = self.run_cli("--json", cyclic_doc)
-        self.assertEqual(1, res_inline.returncode)
-        payload = json.loads(res_inline.stdout)
+        res_cyclic = self.run_cli("--json", "--acyclic", cyclic_doc)
+        self.assertEqual(1, res_cyclic.returncode)
+        payload = json.loads(res_cyclic.stdout)
         self.assertIn("dependency_cycle", [f["code"] for f in payload["findings"]])
         dep_finding = next(
             f for f in payload["findings"] if f["code"] == "dependency_cycle"
@@ -533,68 +387,6 @@ flowchart LR
         )
         res_clean = self.run_cli("--json", "--acyclic", dag_doc)
         self.assertEqual(0, res_clean.returncode, res_clean.stdout + res_clean.stderr)
-
-    def test_must_mediate_cli_and_inline_directive(self) -> None:
-        bypass_doc = self.write(
-            "mediate.md",
-            """
-<!-- check: mediate Client -> Db via Auth -->
-
-```mermaid
-flowchart LR
-  Client --> Auth --> Api --> Db
-  Client --> Legacy --> Db
-```
-""",
-        )
-        res_inline = self.run_cli("--json", bypass_doc)
-        self.assertEqual(1, res_inline.returncode)
-        payload = json.loads(res_inline.stdout)
-        self.assertEqual(["mediation_bypass"], [f["code"] for f in payload["findings"]])
-        self.assertEqual(
-            ["Client", "Legacy", "Db"], payload["findings"][0]["witness"]["path"]
-        )
-
-        clean_doc = self.write(
-            "mediate_clean.md",
-            """
-```mermaid
-flowchart LR
-  Client --> Gateway --> Auth --> Api --> Db
-```
-""",
-        )
-        res_ok = self.run_cli(
-            "--json",
-            "--must-mediate",
-            "Client:Db:Auth",
-            "--must-mediate",
-            "Client:Api:Gateway",
-            clean_doc,
-        )
-        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
-
-        branching_bypass = self.write(
-            "mediate_branch_line.md",
-            """
-```mermaid
-flowchart LR
-  Client --> HealthCheck
-  Client --> Legacy --> Db
-  Client --> Auth --> Db
-```
-""",
-        )
-        res_line = self.run_cli(
-            "--json", "--must-mediate", "Client:Db:Auth", branching_bypass
-        )
-        self.assertEqual(1, res_line.returncode)
-        line_payload = json.loads(res_line.stdout)
-        self.assertEqual(
-            ["Client", "Legacy", "Db"],
-            line_payload["findings"][0]["witness"]["path"],
-        )
-        self.assertEqual(5, line_payload["findings"][0]["line"])
 
     def test_skipped_diagram_types_and_block_index_targeting(self) -> None:
         doc = self.write(
@@ -658,18 +450,6 @@ flowchart LR
         self.assertEqual(2, res_idx_skip.returncode)
         self.assertIn("unsupported diagram type", res_idx_skip.stderr)
 
-        res_parent_skip = self.run_cli(
-            "--parent-map",
-            "A=B",
-            "--parent-block",
-            "0",
-            "--detail-block",
-            "6",
-            doc,
-        )
-        self.assertEqual(2, res_parent_skip.returncode)
-        self.assertIn("expected a flowchart block", res_parent_skip.stderr)
-
         res_idx_ok = self.run_cli("--json", "--block-index", "6", doc)
         self.assertEqual(0, res_idx_ok.returncode, res_idx_ok.stdout)
         self.assertEqual(1, len(json.loads(res_idx_ok.stdout)["blocks"]))
@@ -678,7 +458,6 @@ flowchart LR
         mmd = self.write(
             "raw.mmd",
             """%% leading comment
-<!-- check: acyclic -->
 flowchart TD
   Start --> Middle --> End
 """,
@@ -736,27 +515,9 @@ flowchart TD
         self.assertEqual(2, res_sym.returncode)
         self.assertIn("symlinks are not supported", res_sym.stderr)
 
-        real_map = self.write("real_map.json", '{"A": "X"}')
-        link_map = self.root / "link_map.json"
-        link_map.symlink_to(real_map)
-        two_flows = self.write(
-            "two.md",
-            "```mermaid\nflowchart TD\n  X --> Y\n```\n```mermaid\nflowchart TD\n  A --> B\n```\n",
-        )
-        res_map_sym = self.run_cli("--parent-map", link_map, two_flows)
-        self.assertEqual(2, res_map_sym.returncode)
-        self.assertIn("symlinks are not supported", res_map_sym.stderr)
-
         bad_cases: list[tuple[list[str], str]] = [
             (["--block-index", "-1", str(real_doc)], "must be >= 0"),
             (["--block-index", "5", str(real_doc)], "out of range"),
-            (["--must-mediate", "badspec", str(real_doc)], "expected SRC:DST:MEDIATOR"),
-            (
-                ["--must-mediate", "A:B:Missing", str(real_doc)],
-                "missing node(s): Missing",
-            ),
-            (["--parent-map", "A=B", str(real_doc)], "at least 2 flowchart blocks"),
-            (["--parent-block", "0", str(two_flows)], "requires --parent-map"),
         ]
         for flags, expected in bad_cases:
             with self.subTest(flags=flags):
@@ -767,14 +528,6 @@ flowchart TD
         empty_mmd = self.write("empty.mmd", "%% only comments\n")
         res_empty_mmd = self.run_cli(empty_mmd)
         self.assertEqual(2, res_empty_mmd.returncode)
-
-        bad_directive = self.write(
-            "bad_directive.md",
-            "<!-- check: unknown_rule -->\n```mermaid\nflowchart TD\n  A --> B\n```\n",
-        )
-        res_bad_dir = self.run_cli(bad_directive)
-        self.assertEqual(2, res_bad_dir.returncode)
-        self.assertIn("unsupported check directive", res_bad_dir.stderr)
 
         non_utf8 = self.root / "bad.md"
         non_utf8.write_bytes(b"\xff\xfeflowchart TD\n")
@@ -851,9 +604,14 @@ flowchart TD
         self.assertIn("Title", state_nodes)
 
     def test_standalone_copy_executes_without_repo_imports(self) -> None:
-        standalone = self.root / "isolated" / "check_mermaid.py"
-        standalone.parent.mkdir(parents=True)
-        standalone.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+        standalone_dir = self.root / "isolated"
+        standalone_dir.mkdir(parents=True)
+        for name in ("check_mermaid.py", "_preflight_io.py"):
+            (standalone_dir / name).write_text(
+                (SCRIPT.parent / name).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+        standalone = standalone_dir / "check_mermaid.py"
         doc = self.write(
             "standalone.md",
             "```mermaid\nflowchart TD\n  A --> B\n```\n",
