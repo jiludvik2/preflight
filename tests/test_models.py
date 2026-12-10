@@ -1,25 +1,15 @@
-import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import types
-from typing import Any
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def load_resolver(path: Path) -> types.ModuleType:
-    spec = importlib.util.spec_from_file_location("model_resolver", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+sys.path.insert(0, str(ROOT / "shared"))
+import resolve_model  # noqa: E402
 
 
 class ModelTests(unittest.TestCase):
@@ -30,10 +20,8 @@ class ModelTests(unittest.TestCase):
         self.repo.mkdir()
         self.user = self.root / ".config/preflight/model-roles.yaml"
         self.repo_config = self.repo / ".preflight/model-roles.yaml"
-        self.resolver = load_resolver(ROOT / "shared/resolve_model.py")
-        self.home_patch = patch.object(
-            self.resolver.Path, "home", return_value=self.root
-        )
+        self.resolver = resolve_model
+        self.home_patch = patch.object(Path, "home", return_value=self.root)
         self.home_patch.start()
 
     def tearDown(self) -> None:
@@ -49,11 +37,9 @@ class ModelTests(unittest.TestCase):
         workflow: str = "domain",
         role: str = "author",
         complexity: str | None = "complex",
-    ) -> dict[str, Any]:
-        result: dict[str, Any] = self.resolver.resolve(
-            workflow, role, complexity, self.repo
-        )
-        return result
+    ) -> dict[str, object]:
+        result = self.resolver.resolve(workflow, role, complexity, self.repo)
+        return {str(k): v for k, v in result.items()}
 
     def test_shipped_task_assignments(self) -> None:
         standard_medium = ("gpt-6.1-sol", "medium", "standard")
@@ -143,12 +129,15 @@ class ModelTests(unittest.TestCase):
         }
         shipped = self.resolver.read_yaml(ROOT / "config/model-roles.default.yaml")
         self.assertEqual(set(complexity_levels[1:]), set(self.resolver.COMPLEXITIES))
+        wfs = self.resolver._as_dict(shipped["workflows"], "workflows")
         self.assertEqual(
             set(assignments),
             {
                 (task, role)
-                for task, workflow in shipped["workflows"].items()
-                for role in workflow["roles"]
+                for task, workflow in wfs.items()
+                for role in self.resolver._as_dict(
+                    self.resolver._as_dict(workflow, "wf")["roles"], "roles"
+                )
             },
         )
         seen = 0
@@ -232,9 +221,11 @@ workflows:
     def test_broken_link_missing_yaml_and_unknown_task_are_reported(self) -> None:
         with self.assertRaises(self.resolver.ConfigError):
             self.resolve("missing")
-        with patch.object(self.resolver, "yaml", None):
-            with self.assertRaisesRegex(self.resolver.ConfigError, "PyYAML"):
-                self.resolve()
+        with (
+            patch.object(self.resolver, "yaml", None),
+            self.assertRaisesRegex(self.resolver.ConfigError, "PyYAML"),
+        ):
+            self.resolve()
         self.repo_config.parent.mkdir()
         self.repo_config.symlink_to(self.root / "absent.yaml")
         with self.assertRaisesRegex(self.resolver.ConfigError, "cannot read"):
@@ -364,6 +355,7 @@ workflows:
                         "--complexity",
                         "complex",
                     ],
+                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
                     check=True,
                     capture_output=True,
                     text=True,

@@ -2,13 +2,12 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "shared" / "check_artifact.py"
@@ -16,7 +15,6 @@ DEPLOY = ROOT / "deploy.py"
 
 sys.path.insert(0, str(ROOT / "shared"))
 import check_artifact  # noqa: E402
-
 
 ADR_BODY = """
 # ADR-001: Example decision
@@ -451,7 +449,7 @@ class CheckArtifactMetadataTests(unittest.TestCase):
         )
         self.assert_fails(
             doc("type: requirements\nid: REQUIREMENTS-001\nstatus: proposed\nbad line"),
-            "unparseable frontmatter line",
+            "unsupported YAML syntax",
         )
         self.assert_ok(
             "---\r\ntype: requirements\r\nid: REQUIREMENTS-001\r\nstatus: proposed\r\n---\r\nBody\r\n"
@@ -564,7 +562,10 @@ class CheckArtifactCLITests(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def run_cli(
-        self, *args: str | Path, script: Path = SCRIPT, cwd: Path | None = None
+        self,
+        *args: str | Path,
+        script: Path = SCRIPT,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *map(str, args)],

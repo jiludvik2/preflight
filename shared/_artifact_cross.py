@@ -2,40 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 import os
-from pathlib import Path, PureWindowsPath
 import posixpath
 import stat
 import subprocess
-from typing import Any
+from collections.abc import Callable, Sequence
+from pathlib import Path, PureWindowsPath
 
-from _artifact_types import (
-    ACCEPTANCE_HEADING_RE,
-    CrossArtifactDoc,
-    DOC_ID_REF_RE,
-    Finding,
-    HEADING_RE,
-    InputError,
-    REQ_BULLET_RE,
-    REQ_HEADING_RE,
-    REQ_ID_RE,
-)
+import _artifact_types as _at
+from _artifact_types import CrossArtifactDoc, Finding, InputError
+
+_GIT_TIMEOUT_SECONDS = 30
 
 
 def _norm_posix(raw_path: str) -> str:
     return posixpath.normpath(raw_path.replace("\\", "/"))
 
 
-def _is_absolute_ref(raw_ref: str) -> bool:
-    return (
-        Path(raw_ref).is_absolute()
-        or raw_ref.startswith(("/", "\\"))
-        or PureWindowsPath(raw_ref).is_absolute()
-    )
-
-
-def _doc_label(doc: CrossArtifactDoc) -> str:
+def _label(doc: CrossArtifactDoc) -> str:
     return doc.doc_id if doc.doc_id is not None else doc.path
 
 
@@ -49,393 +33,259 @@ def _validate_repo_root(repo_root: Path) -> Path:
     return repo_root.resolve()
 
 
-class _DocResolver:
-    """Resolve document IDs and repo-relative/normalized paths to scanned doc indices."""
+def _resolve_map(
+    docs: Sequence[CrossArtifactDoc], root: Path | None
+) -> tuple[dict[str, list[int]], dict[Path, list[int]]]:
+    by_key: dict[str, list[int]] = {}
+    by_resolved: dict[Path, list[int]] = {}
+    for idx, doc in enumerate(docs):
+        if doc.doc_id is not None:
+            by_key.setdefault(doc.doc_id, []).append(idx)
+        norm = _norm_posix(doc.path)
+        by_key.setdefault(norm, []).append(idx)
+        p_obj = Path(doc.path)
+        fb = (root / norm) if root is not None and not p_obj.is_absolute() else p_obj
+        resolved = doc.resolved_path or fb.resolve(strict=False)
+        by_resolved.setdefault(resolved, []).append(idx)
+        if root is not None and resolved.is_relative_to(root):
+            by_key.setdefault(
+                _norm_posix(resolved.relative_to(root).as_posix()), []
+            ).append(idx)
+    return by_key, by_resolved
 
-    def __init__(
-        self,
-        docs: Sequence[CrossArtifactDoc],
-        resolved_repo_root: Path | None,
-    ) -> None:
-        self._docs = docs
-        self._resolved_repo_root = resolved_repo_root
-        self._by_id: dict[str, list[int]] = {}
-        self._by_path: dict[str, list[int]] = {}
-        self._by_resolved: dict[Path, list[int]] = {}
 
-        for idx, doc in enumerate(docs):
-            if doc.doc_id is not None:
-                self._append_unique(self._by_id, doc.doc_id, idx)
-            norm_path = _norm_posix(doc.path)
-            self._append_unique(self._by_path, norm_path, idx)
-
-            doc_path_obj = Path(doc.path)
-            if doc.resolved_path is not None:
-                resolved_doc = doc.resolved_path
-            elif resolved_repo_root is not None and not doc_path_obj.is_absolute():
-                resolved_doc = (resolved_repo_root / norm_path).resolve(strict=False)
-            else:
-                resolved_doc = doc_path_obj.resolve(strict=False)
-            self._append_unique(self._by_resolved, resolved_doc, idx)
-            if resolved_repo_root is not None and resolved_doc.is_relative_to(
-                resolved_repo_root
-            ):
-                rel = resolved_doc.relative_to(resolved_repo_root).as_posix()
-                self._append_unique(self._by_path, _norm_posix(rel), idx)
-
-    @staticmethod
-    def _append_unique(mapping: dict[Any, list[int]], key: Any, idx: int) -> None:
-        bucket = mapping.setdefault(key, [])
-        if idx not in bucket:
-            bucket.append(idx)
-
-    def resolve(self, ref: str) -> tuple[int, ...]:
-        matches: list[int] = []
-        for idx in self._by_id.get(ref, ()):
-            if idx not in matches:
-                matches.append(idx)
-        norm_ref = _norm_posix(ref)
-        for idx in self._by_path.get(norm_ref, ()):
-            if idx not in matches:
-                matches.append(idx)
-        if not matches and ("/" in ref or "\\" in ref or ref.endswith(".md")):
-            if self._resolved_repo_root is not None and not _is_absolute_ref(ref):
-                candidate = (self._resolved_repo_root / norm_ref).resolve(strict=False)
-            else:
-                candidate = Path(ref).resolve(strict=False)
-            for idx in self._by_resolved.get(candidate, ()):
-                if idx not in matches:
-                    matches.append(idx)
-        return tuple(matches)
+def _resolve_ref(
+    ref: str,
+    root: Path | None,
+    by_key: dict[str, list[int]],
+    by_resolved: dict[Path, list[int]],
+) -> tuple[int, ...]:
+    norm = _norm_posix(ref)
+    hits = list(dict.fromkeys([*by_key.get(ref, ()), *by_key.get(norm, ())]))
+    if not hits and ("/" in ref or "\\" in ref or ref.endswith(".md")):
+        is_abs = (
+            Path(ref).is_absolute()
+            or ref.startswith(("/", "\\"))
+            or PureWindowsPath(ref).is_absolute()
+        )
+        base = root / norm if root is not None and not is_abs else Path(ref)
+        hits = list(dict.fromkeys(by_resolved.get(base.resolve(strict=False), ())))
+    return tuple(hits)
 
 
 def _check_duplicate_doc_ids(docs: Sequence[CrossArtifactDoc]) -> list[Finding]:
     findings: list[Finding] = []
-    first_seen: dict[str, CrossArtifactDoc] = {}
+    seen: dict[str, CrossArtifactDoc] = {}
     for doc in docs:
         if doc.doc_id is None:
             continue
-        if doc.doc_id in first_seen:
+        if (prev := seen.get(doc.doc_id)) is not None:
             findings.append(
                 Finding(
-                    path=doc.path,
-                    line=doc.field_lines.get("id"),
-                    message=(
-                        f"duplicate document ID {doc.doc_id!r} "
-                        f"(first defined in {first_seen[doc.doc_id].path})"
-                    ),
+                    doc.path,
+                    doc.field_lines.get("id"),
+                    f"duplicate document ID {doc.doc_id!r} (first defined in {prev.path})",
                 )
             )
         else:
-            first_seen[doc.doc_id] = doc
+            seen[doc.doc_id] = doc
     return findings
-
-
-def _resolved_target_map(
-    docs: Sequence[CrossArtifactDoc], resolver: _DocResolver
-) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
-    supersedes_targets: list[tuple[int, ...]] = []
-    superseded_by_targets: list[tuple[int, ...]] = []
-    for doc in docs:
-        sup_list: list[int] = []
-        for ref in doc.supersedes:
-            for target_idx in resolver.resolve(ref):
-                if target_idx not in sup_list:
-                    sup_list.append(target_idx)
-        supersedes_targets.append(tuple(sup_list))
-
-        by_list: list[int] = []
-        for ref in doc.superseded_by:
-            for target_idx in resolver.resolve(ref):
-                if target_idx not in by_list:
-                    by_list.append(target_idx)
-        superseded_by_targets.append(tuple(by_list))
-    return supersedes_targets, superseded_by_targets
 
 
 def _check_supersession_symmetry(
     docs: Sequence[CrossArtifactDoc],
-    supersedes_targets: Sequence[tuple[int, ...]],
-    superseded_by_targets: Sequence[tuple[int, ...]],
+    supersedes: Sequence[tuple[int, ...]],
+    superseded_by: Sequence[tuple[int, ...]],
 ) -> list[Finding]:
     findings: list[Finding] = []
     for b_idx, doc_b in enumerate(docs):
         if doc_b.status == "proposed":
             continue
-        b_label = _doc_label(doc_b)
-        for a_idx in supersedes_targets[b_idx]:
-            doc_a = docs[a_idx]
-            a_label = _doc_label(doc_a)
+        b_lbl = _label(doc_b)
+        for a_idx in supersedes[b_idx]:
+            doc_a, a_lbl = docs[a_idx], _label(docs[a_idx])
             if doc_a.status != "superseded":
                 findings.append(
                     Finding(
-                        path=doc_a.path,
-                        line=doc_a.field_lines.get("id"),
-                        message=(
-                            f"{a_label} is listed in {b_label}'s 'supersedes' "
-                            f"but has status {doc_a.status!r} instead of 'superseded'"
-                        ),
+                        doc_a.path,
+                        doc_a.field_lines.get("id"),
+                        f"{a_lbl} is listed in {b_lbl}'s 'supersedes' but has status {doc_a.status!r} instead of 'superseded'",
                     )
                 )
-            if b_idx not in superseded_by_targets[a_idx]:
+            if b_idx not in superseded_by[a_idx]:
                 findings.append(
                     Finding(
-                        path=doc_a.path,
-                        line=doc_a.field_lines.get("superseded_by"),
-                        message=(
-                            f"{a_label} is listed in {b_label}'s 'supersedes' "
-                            f"but does not list {b_label} in 'superseded_by'"
-                        ),
+                        doc_a.path,
+                        doc_a.field_lines.get("superseded_by"),
+                        f"{a_lbl} is listed in {b_lbl}'s 'supersedes' but does not list {b_lbl} in 'superseded_by'",
                     )
                 )
-
     for a_idx, doc_a in enumerate(docs):
-        a_label = _doc_label(doc_a)
-        for b_idx in superseded_by_targets[a_idx]:
-            doc_b = docs[b_idx]
-            b_label = _doc_label(doc_b)
-            if a_idx not in supersedes_targets[b_idx]:
+        a_lbl = _label(doc_a)
+        for b_idx in superseded_by[a_idx]:
+            if a_idx not in supersedes[b_idx]:
+                doc_b, b_lbl = docs[b_idx], _label(docs[b_idx])
                 findings.append(
                     Finding(
-                        path=doc_b.path,
-                        line=doc_b.field_lines.get("supersedes"),
-                        message=(
-                            f"{a_label} lists {b_label} in 'superseded_by' "
-                            f"but {b_label} does not list {a_label} in 'supersedes'"
-                        ),
+                        doc_b.path,
+                        doc_b.field_lines.get("supersedes"),
+                        f"{a_lbl} lists {b_lbl} in 'superseded_by' but {b_lbl} does not list {a_lbl} in 'supersedes'",
                     )
                 )
     return findings
 
 
-def _canonical_cycle(
-    cycle_indices: list[int], docs: Sequence[CrossArtifactDoc]
+def _canon_cycle(
+    docs: Sequence[CrossArtifactDoc], core: Sequence[int]
 ) -> tuple[int, ...]:
-    core = cycle_indices[:-1]
-    min_pos = min(
+    pos = min(
         range(len(core)),
-        key=lambda pos: (_doc_label(docs[core[pos]]), docs[core[pos]].path, core[pos]),
+        key=lambda p: (_label(docs[core[p]]), docs[core[p]].path, core[p]),
     )
-    rotated = [*core[min_pos:], *core[:min_pos]]
-    return (*rotated, rotated[0])
+    return (*core[pos:], *core[:pos], core[pos])
+
+
+def _dfs_cycles(
+    node: int,
+    docs: Sequence[CrossArtifactDoc],
+    graph: dict[int, list[int]],
+    state: dict[int, int],
+    ctx: tuple[list[int], set[tuple[int, ...]], list[Finding]],
+) -> None:
+    stack, seen, findings = ctx
+    state[node] = 1
+    stack.append(node)
+    for nxt in graph[node]:
+        st = state.get(nxt, 0)
+        if st == 1:
+            canon = _canon_cycle(docs, stack[stack.index(nxt) :])
+            if canon not in seen:
+                seen.add(canon)
+                sd = docs[canon[0]]
+                ln = sd.field_lines.get("supersedes") or sd.field_lines.get(
+                    "superseded_by"
+                )
+                findings.append(
+                    Finding(
+                        sd.path,
+                        ln,
+                        f"supersession cycle detected: {' -> '.join(_label(docs[i]) for i in canon)}",
+                    )
+                )
+        elif st == 0:
+            _dfs_cycles(nxt, docs, graph, state, ctx)
+    stack.pop()
+    state[node] = 2
 
 
 def _check_supersession_cycles(
     docs: Sequence[CrossArtifactDoc],
-    supersedes_targets: Sequence[tuple[int, ...]],
-    superseded_by_targets: Sequence[tuple[int, ...]],
+    supersedes: Sequence[tuple[int, ...]],
+    superseded_by: Sequence[tuple[int, ...]],
 ) -> list[Finding]:
-    replacement_to_replaced: dict[int, list[int]] = {
-        idx: [] for idx in range(len(docs))
+    graph: dict[int, list[int]] = {
+        i: list(dict.fromkeys(t)) for i, t in enumerate(supersedes)
     }
-    for b_idx, targets in enumerate(supersedes_targets):
-        for a_idx in targets:
-            if a_idx not in replacement_to_replaced[b_idx]:
-                replacement_to_replaced[b_idx].append(a_idx)
-    for a_idx, replacers in enumerate(superseded_by_targets):
+    for a_idx, replacers in enumerate(superseded_by):
         for b_idx in replacers:
-            if a_idx not in replacement_to_replaced[b_idx]:
-                replacement_to_replaced[b_idx].append(a_idx)
-
-    for nbrs in replacement_to_replaced.values():
-        nbrs.sort(key=lambda idx: (_doc_label(docs[idx]), docs[idx].path, idx))
-
+            if a_idx not in graph[b_idx]:
+                graph[b_idx].append(a_idx)
+    order = sorted(range(len(docs)), key=lambda i: (_label(docs[i]), docs[i].path, i))
+    rank = {idx: pos for pos, idx in enumerate(order)}
+    for nbrs in graph.values():
+        nbrs.sort(key=rank.__getitem__)
     state: dict[int, int] = {}
-    stack: list[int] = []
-    seen_cycles: set[tuple[int, ...]] = set()
-    findings: list[Finding] = []
-
-    def dfs(node: int) -> None:
-        state[node] = 1
-        stack.append(node)
-        for nxt in replacement_to_replaced[node]:
-            nxt_state = state.get(nxt, 0)
-            if nxt_state == 1:
-                start = stack.index(nxt)
-                canon = _canonical_cycle([*stack[start:], nxt], docs)
-                if canon not in seen_cycles:
-                    seen_cycles.add(canon)
-                    start_doc = docs[canon[0]]
-                    cycle_text = " -> ".join(_doc_label(docs[idx]) for idx in canon)
-                    line = start_doc.field_lines.get(
-                        "supersedes"
-                    ) or start_doc.field_lines.get("superseded_by")
-                    findings.append(
-                        Finding(
-                            path=start_doc.path,
-                            line=line,
-                            message=f"supersession cycle detected: {cycle_text}",
-                        )
-                    )
-            elif nxt_state == 0:
-                dfs(nxt)
-        stack.pop()
-        state[node] = 2
-
-    ordered_nodes = sorted(
-        range(len(docs)), key=lambda idx: (_doc_label(docs[idx]), docs[idx].path, idx)
-    )
-    for node in ordered_nodes:
+    ctx: tuple[list[int], set[tuple[int, ...]], list[Finding]] = ([], set(), [])
+    for node in order:
         if state.get(node, 0) == 0:
-            dfs(node)
-    return findings
+            _dfs_cycles(node, docs, graph, state, ctx)
+    return ctx[2]
 
 
 def _check_stale_superseded_refs(
-    docs: Sequence[CrossArtifactDoc], resolver: _DocResolver
+    docs: Sequence[CrossArtifactDoc],
+    root: Path | None,
+    by_key: dict[str, list[int]],
+    by_resolved: dict[Path, list[int]],
 ) -> list[Finding]:
-    superseded_ids: set[str] = {
-        doc.doc_id
-        for doc in docs
-        if doc.doc_id is not None and doc.status == "superseded"
+    sup_ids = {
+        d.doc_id for d in docs if d.doc_id is not None and d.status == "superseded"
     }
-    if not superseded_ids:
+    if not sup_ids:
         return []
-
     findings: list[Finding] = []
     for doc in docs:
         if doc.status not in {"proposed", "accepted"}:
             continue
-        excluded_ids: set[str] = set()
+        excl = set(doc.supersedes)
         for ref in doc.supersedes:
-            excluded_ids.add(ref)
-            for target_idx in resolver.resolve(ref):
-                target_id = docs[target_idx].doc_id
-                if target_id is not None:
-                    excluded_ids.add(target_id)
-
-        for line_no, line in doc.body_lines:
-            seen_on_line: set[str] = set()
-            for match in DOC_ID_REF_RE.finditer(line):
-                ref_id = match.group(0)
-                if ref_id in excluded_ids or ref_id not in superseded_ids:
-                    continue
-                if ref_id in seen_on_line:
-                    continue
-                seen_on_line.add(ref_id)
-                findings.append(
-                    Finding(
-                        path=doc.path,
-                        line=line_no,
-                        message=f"stale reference to superseded artifact {ref_id!r}",
-                    )
+            excl.update(
+                did
+                for i in _resolve_ref(ref, root, by_key, by_resolved)
+                if (did := docs[i].doc_id) is not None
+            )
+        for ln, text in doc.body_lines:
+            findings.extend(
+                Finding(
+                    doc.path, ln, f"stale reference to superseded artifact {ref_id!r}"
                 )
+                for ref_id in dict.fromkeys(
+                    m.group(0) for m in _at.DOC_ID_REF_RE.finditer(text)
+                )
+                if ref_id in sup_ids and ref_id not in excl
+            )
     return findings
 
 
-def _has_acceptance_or_verification_heading(
-    body_lines: Sequence[tuple[int, str]],
-) -> bool:
-    for _, line in body_lines:
-        if REQ_HEADING_RE.match(line) is not None:
-            continue
-        match = HEADING_RE.match(line)
-        if match is None:
-            continue
-        if ACCEPTANCE_HEADING_RE.search(match.group(1)) is not None:
-            return True
-    return False
-
-
 def _check_requirement_coverage(docs: Sequence[CrossArtifactDoc]) -> list[Finding]:
-    referenced_anywhere: set[str] = set()
-    local_references: dict[int, set[str]] = {}
-
-    for idx, doc in enumerate(docs):
-        local_refs = local_references.setdefault(idx, set())
-        for line_no, line in doc.body_lines:
-            def_span: tuple[int, int] | None = None
-            if doc.doc_type == "requirements":
-                def_match = REQ_HEADING_RE.match(line) or REQ_BULLET_RE.match(line)
-                if def_match is not None:
-                    def_span = def_match.span(1)
-            for match in REQ_ID_RE.finditer(line):
-                if def_span is not None and match.span(1) == def_span:
-                    continue
-                req_id = match.group(1)
-                if (
-                    doc.doc_type == "requirements"
-                    and doc.defined_reqs.get(req_id) == line_no
+    local_refs: list[set[str]] = []
+    for doc in docs:
+        refs: set[str] = set()
+        for ln, line in doc.body_lines:
+            is_req = doc.doc_type == "requirements"
+            dm = (
+                (_at.REQ_HEADING_RE.match(line) or _at.REQ_BULLET_RE.match(line))
+                if is_req
+                else None
+            )
+            d_span = dm.span(1) if dm else None
+            for rm in _at.REQ_ID_RE.finditer(line):
+                rid = rm.group(1)
+                if d_span != rm.span(1) and not (
+                    is_req and doc.defined_reqs.get(rid) == ln
                 ):
-                    continue
-                referenced_anywhere.add(req_id)
-                local_refs.add(req_id)
-
+                    refs.add(rid)
+        local_refs.append(refs)
+    referenced = {r for refs in local_refs for r in refs}
     findings: list[Finding] = []
     for idx, doc in enumerate(docs):
         if doc.doc_type != "requirements" or not doc.defined_reqs:
             continue
-        has_heading = _has_acceptance_or_verification_heading(doc.body_lines)
-        has_local_ref = bool(local_references.get(idx))
-        if not (has_heading or has_local_ref):
-            continue
-        for req_id, def_line in doc.defined_reqs.items():
-            if req_id not in referenced_anywhere:
-                findings.append(
-                    Finding(
-                        path=doc.path,
-                        line=def_line,
-                        message=(
-                            f"requirement {req_id!r} has no acceptance or "
-                            "verification reference"
-                        ),
-                    )
+        has_acc = any(
+            _at.REQ_HEADING_RE.match(line) is None
+            and (hm := _at.HEADING_RE.match(line)) is not None
+            and _at.ACCEPTANCE_HEADING_RE.search(hm.group(1))
+            for _, line in doc.body_lines
+        )
+        if has_acc or local_refs[idx]:
+            findings.extend(
+                Finding(
+                    doc.path,
+                    ln,
+                    f"requirement {rid!r} has no acceptance or verification reference",
                 )
+                for rid, ln in doc.defined_reqs.items()
+                if rid not in referenced
+            )
     return findings
 
 
-_GIT_TIMEOUT_SECONDS = 30
-
-
-def _validate_git_commit_ref(ref: str, resolved_root: Path) -> str | None:
-    if not ref or "\0" in ref or ref.startswith("-") or any(ch.isspace() for ch in ref):
-        return f"invalid 'based_on_ref' {ref!r}: must be a non-empty Git commit ref without leading '-' or whitespace"
-    if ref == "HEAD" or ref.startswith(("refs/heads/", "refs/remotes/")):
-        return f"field 'based_on_ref' ({ref!r}) must be an immutable commit reference, not a moving ref"
-
-    for ref_prefix in ("refs/heads", "refs/remotes"):
-        try:
-            branch_check = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(resolved_root),
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    "--end-of-options",
-                    f"{ref_prefix}/{ref}",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=_GIT_TIMEOUT_SECONDS,
-            )
-        except subprocess.TimeoutExpired:
-            return f"cannot verify 'based_on_ref' {ref!r}: git timed out after {_GIT_TIMEOUT_SECONDS}s"
-        except OSError as error:
-            return f"cannot verify 'based_on_ref' {ref!r}: {error}"
-        if branch_check.returncode == 0:
-            return (
-                f"field 'based_on_ref' ({ref!r}) must be an immutable commit reference, "
-                f"not moving branch '{ref_prefix}/{ref}'"
-            )
-        if branch_check.returncode != 1:
-            detail = (branch_check.stderr or "").strip()
-            suffix = f" ({detail})" if detail else ""
-            return f"cannot verify 'based_on_ref' {ref!r} in {resolved_root}{suffix}"
-
+def _run_git_cat_file(ref: str, resolved_root: Path) -> list[str] | str:
+    cmd = ["git", "-C", str(resolved_root), "cat-file", "--batch-check=%(objecttype)"]
     try:
-        cat_check = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(resolved_root),
-                "cat-file",
-                "-t",
-                "--end-of-options",
-                f"{ref}^{{commit}}",
-            ],
+        proc = subprocess.run(
+            cmd,
+            input=f"refs/heads/{ref}\nrefs/remotes/{ref}\n{ref}^{{commit}}\n",
             capture_output=True,
             text=True,
             check=False,
@@ -445,21 +295,29 @@ def _validate_git_commit_ref(ref: str, resolved_root: Path) -> str | None:
         return f"cannot verify 'based_on_ref' {ref!r}: git timed out after {_GIT_TIMEOUT_SECONDS}s"
     except OSError as error:
         return f"cannot verify 'based_on_ref' {ref!r}: {error}"
-    if cat_check.returncode != 0 or cat_check.stdout.strip() != "commit":
-        detail = (cat_check.stderr or cat_check.stdout or "").strip()
-        suffix = f" ({detail})" if detail else ""
-        return f"field 'based_on_ref' {ref!r} does not resolve to a Git commit in {resolved_root}{suffix}"
+    lines = proc.stdout.splitlines() if proc.returncode == 0 else []
+    if len(lines) < 3:
+        detail = f" ({proc.stderr.strip()})" if proc.stderr.strip() else ""
+        return f"cannot verify 'based_on_ref' {ref!r} in {resolved_root}{detail}"
+    return lines
+
+
+def _validate_git_commit_ref(ref: str, resolved_root: Path) -> str | None:
+    if not ref or "\0" in ref or ref.startswith("-") or any(ch.isspace() for ch in ref):
+        return f"invalid 'based_on_ref' {ref!r}: must be a non-empty Git commit ref without leading '-' or whitespace"
+    if ref == "HEAD" or ref.startswith(("refs/heads/", "refs/remotes/")):
+        return f"field 'based_on_ref' ({ref!r}) must be an immutable commit reference, not a moving ref"
+    lines = _run_git_cat_file(ref, resolved_root)
+    if isinstance(lines, str):
+        return lines
+    if not lines[0].endswith(" missing") or not lines[1].endswith(" missing"):
+        return f"field 'based_on_ref' ({ref!r}) must be an immutable commit reference, not a moving branch"
+    if lines[2].strip() != "commit":
+        return f"field 'based_on_ref' {ref!r} does not resolve to a Git commit in {resolved_root}"
     return None
 
 
-def _validate_contract_path(raw_path: str, resolved_root: Path) -> str | None:
-    if not raw_path or not raw_path.strip() or "\0" in raw_path:
-        return (
-            "contract_paths entry must be a non-empty relative path without NUL bytes"
-        )
-    if _is_absolute_ref(raw_path):
-        return f"contract_paths entry {raw_path!r} must be a relative path inside repository root"
-
+def _walk_no_symlink(raw_path: str, resolved_root: Path) -> Path | str:
     cur = resolved_root
     for part in Path(raw_path).parts:
         if part in ("", "."):
@@ -473,67 +331,75 @@ def _validate_contract_path(raw_path: str, resolved_root: Path) -> str | None:
         try:
             st = os.lstat(cur)
         except OSError as error:
-            return f"contract_paths entry {raw_path!r} does not exist or cannot be accessed: {error.strerror or error}"
+            return f"contract_paths entry {raw_path!r} cannot be accessed: {error.strerror or error}"
         if stat.S_ISLNK(st.st_mode):
             return f"contract_paths entry {raw_path!r} must not traverse or point to a symlink"
+    return cur
 
-    if cur == resolved_root:
-        return f"contract_paths entry {raw_path!r} must resolve to a regular file, not repository root"
-    try:
-        final_st = os.lstat(cur)
-    except OSError as error:
-        return f"contract_paths entry {raw_path!r} cannot be accessed: {error.strerror or error}"
-    if stat.S_ISLNK(final_st.st_mode):
-        return f"contract_paths entry {raw_path!r} must not be a symlink"
-    if not stat.S_ISREG(final_st.st_mode):
+
+def _validate_contract_path(raw_path: str, resolved_root: Path) -> str | None:
+    if not raw_path or not raw_path.strip() or "\0" in raw_path:
+        return (
+            "contract_paths entry must be a non-empty relative path without NUL bytes"
+        )
+    if (
+        Path(raw_path).is_absolute()
+        or raw_path.startswith(("/", "\\"))
+        or PureWindowsPath(raw_path).is_absolute()
+    ):
+        return f"contract_paths entry {raw_path!r} must be a relative path inside repository root"
+    walked = _walk_no_symlink(raw_path, resolved_root)
+    if isinstance(walked, str):
+        return walked
+    if walked == resolved_root or not walked.resolve().is_relative_to(resolved_root):
+        return f"contract_paths entry {raw_path!r} escapes or equals repository root"
+    if not stat.S_ISREG(os.lstat(walked).st_mode):
         return f"contract_paths entry {raw_path!r} does not resolve to a regular file"
-    if not cur.resolve().is_relative_to(resolved_root):
-        return f"contract_paths entry {raw_path!r} escapes repository root"
     return None
 
 
 def _check_repo_grounding(
     docs: Sequence[CrossArtifactDoc],
-    resolved_root: Path,
-    *,
-    validate_git_commit_ref: Callable[
-        [str, Path], str | None
-    ] = _validate_git_commit_ref,
-    validate_contract_path: Callable[[str, Path], str | None] = _validate_contract_path,
+    root: Path,
+    validate_ref: Callable[[str, Path], str | None],
+    validate_path: Callable[[str, Path], str | None],
 ) -> list[Finding]:
     findings: list[Finding] = []
     ref_cache: dict[str, str | None] = {}
-    contract_cache: dict[str, str | None] = {}
+    path_cache: dict[str, str | None] = {}
     for doc in docs:
-        if doc.based_on_ref is not None:
-            ref = doc.based_on_ref
+        if (ref := doc.based_on_ref) is not None:
             if ref not in ref_cache:
-                ref_cache[ref] = validate_git_commit_ref(ref, resolved_root)
-            err = ref_cache[ref]
-            if err is not None:
+                ref_cache[ref] = validate_ref(ref, root)
+            if (err := ref_cache[ref]) is not None:
                 findings.append(
-                    Finding(
-                        path=doc.path,
-                        line=doc.field_lines.get("based_on_ref"),
-                        message=err,
-                    )
+                    Finding(doc.path, doc.field_lines.get("based_on_ref"), err)
                 )
         if doc.doc_type == "api-contract":
-            for raw_path in doc.contract_paths:
-                if raw_path not in contract_cache:
-                    contract_cache[raw_path] = validate_contract_path(
-                        raw_path, resolved_root
-                    )
-                err = contract_cache[raw_path]
-                if err is not None:
+            for raw in doc.contract_paths:
+                if raw not in path_cache:
+                    path_cache[raw] = validate_path(raw, root)
+                if (err := path_cache[raw]) is not None:
                     findings.append(
-                        Finding(
-                            path=doc.path,
-                            line=doc.field_lines.get("contract_paths"),
-                            message=err,
-                        )
+                        Finding(doc.path, doc.field_lines.get("contract_paths"), err)
                     )
     return findings
+
+
+def _resolve_edges(
+    refs_list: Sequence[tuple[str, ...]],
+    root: Path | None,
+    by_key: dict[str, list[int]],
+    by_resolved: dict[Path, list[int]],
+) -> list[tuple[int, ...]]:
+    return [
+        tuple(
+            dict.fromkeys(
+                i for r in refs for i in _resolve_ref(r, root, by_key, by_resolved)
+            )
+        )
+        for refs in refs_list
+    ]
 
 
 def check_cross_artifacts(
@@ -546,27 +412,23 @@ def check_cross_artifacts(
     validate_contract_path: Callable[[str, Path], str | None] = _validate_contract_path,
 ) -> list[Finding]:
     """Validate cross-artifact links, requirement coverage, and repository grounding."""
-    resolved_root = _validate_repo_root(repo_root) if repo_root is not None else None
-    resolver = _DocResolver(docs, resolved_root)
-    supersedes_targets, superseded_by_targets = _resolved_target_map(docs, resolver)
-
-    findings: list[Finding] = []
-    findings.extend(_check_duplicate_doc_ids(docs))
-    findings.extend(
-        _check_supersession_symmetry(docs, supersedes_targets, superseded_by_targets)
+    root = _validate_repo_root(repo_root) if repo_root is not None else None
+    by_key, by_resolved = _resolve_map(docs, root)
+    supersedes = _resolve_edges([d.supersedes for d in docs], root, by_key, by_resolved)
+    superseded_by = _resolve_edges(
+        [d.superseded_by for d in docs], root, by_key, by_resolved
     )
-    findings.extend(
-        _check_supersession_cycles(docs, supersedes_targets, superseded_by_targets)
-    )
-    findings.extend(_check_stale_superseded_refs(docs, resolver))
-    findings.extend(_check_requirement_coverage(docs))
-    if resolved_root is not None:
+    findings = [
+        *_check_duplicate_doc_ids(docs),
+        *_check_supersession_symmetry(docs, supersedes, superseded_by),
+        *_check_supersession_cycles(docs, supersedes, superseded_by),
+        *_check_stale_superseded_refs(docs, root, by_key, by_resolved),
+        *_check_requirement_coverage(docs),
+    ]
+    if root is not None:
         findings.extend(
             _check_repo_grounding(
-                docs,
-                resolved_root,
-                validate_git_commit_ref=validate_git_commit_ref,
-                validate_contract_path=validate_contract_path,
+                docs, root, validate_git_commit_ref, validate_contract_path
             )
         )
     return findings

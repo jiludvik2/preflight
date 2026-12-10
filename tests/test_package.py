@@ -1,4 +1,3 @@
-from pathlib import Path
 import json
 import os
 import re
@@ -6,9 +5,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ("define-change", "design-solution")
@@ -122,26 +121,9 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(
                 metadata, yaml.safe_load((package / "agents/openai.yaml").read_text())
             )
-            before = {
-                path.relative_to(package): path.read_bytes()
-                for path in package.rglob("*")
-                if path.is_file()
-            }
-            backups = target.parent / ".preflight-backups"
-            existing = set(backups.iterdir())
             run("uninstall")
             self.assertFalse(package.exists())
-            (backup,) = set(backups.iterdir()) - existing
-            identifier = backup.name.removeprefix("design-solution-")
-            run("restore", "--backup", identifier)
-            self.assertEqual(
-                before,
-                {
-                    path.relative_to(package): path.read_bytes()
-                    for path in package.rglob("*")
-                    if path.is_file()
-                },
-            )
+            self.assertFalse((target.parent / ".preflight-backups").exists())
 
     def test_isolated_install_embeds_and_executes_deterministic_verifiers(self) -> None:
         mermaid_doc = "\n".join(
@@ -278,6 +260,19 @@ class PackageTests(unittest.TestCase):
                     )
                     self.assertIs(json.loads(mermaid_res.stdout)["ok"], True)
 
+                    table_ok = subprocess.run(
+                        [sys.executable, str(table_script), "-", "--json"],
+                        input=decision_table_doc,
+                        capture_output=True,
+                        text=True,
+                        cwd=root,
+                        env=env,
+                    )
+                    self.assertEqual(
+                        0, table_ok.returncode, table_ok.stdout + table_ok.stderr
+                    )
+                    self.assertEqual("verified", json.loads(table_ok.stdout)["status"])
+
                     table_res = subprocess.run(
                         [sys.executable, str(table_script), "-", "--emit-smt2"],
                         input=decision_table_doc,
@@ -312,6 +307,39 @@ class PackageTests(unittest.TestCase):
                     artifact_payload = json.loads(artifact_res.stdout)
                     self.assertIs(artifact_payload["ok"], True)
                     self.assertEqual([], artifact_payload["cross_findings"])
+
+    def test_no_private_workflow_or_checkout_leaks(self) -> None:
+        forbidden = (
+            "pstack",
+            "preflight-execution",
+            "deliver-outcome",
+            "agentic-skills",
+            "formal-verify",
+            "tinyfish",
+            "/Users/",
+        )
+        targets = [
+            ROOT / "deploy.py",
+            ROOT / "skill_install.py",
+            ROOT / "README.md",
+            *(ROOT / "shared").rglob("*"),
+            *(ROOT / "skills").rglob("*"),
+        ]
+        allowed_lines = (
+            "No pstack or formal checker is required",
+            "statecharts do not require `pstack` or TLA+/TLC",
+        )
+        for path in targets:
+            if not path.is_file() or path.suffix not in {".md", ".py", ".yaml"}:
+                continue
+            filtered = "\n".join(
+                line
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if not any(ok in line for ok in allowed_lines)
+            )
+            for term in forbidden:
+                with self.subTest(path=path.relative_to(ROOT), term=term):
+                    self.assertNotIn(term, filtered)
 
 
 if __name__ == "__main__":

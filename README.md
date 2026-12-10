@@ -141,10 +141,9 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
 when useful; statecharts do not require `pstack` or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
-(Python 3.10+ standard library only) checks Mermaid flowcharts, statecharts, `--parent-map`,
-`--acyclic`, and `--must-mediate`. [shared/check_decision_table.py](shared/check_decision_table.py)
-compiles Markdown decision tables to SMT-LIB2 (`--emit-smt2` requires Python 3.10+ standard library
-only; full verification requires optional `z3` on `PATH` and exits `2` `unavailable` when absent).
+(Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, and
+`--acyclic`. [shared/check_decision_table.py](shared/check_decision_table.py)
+verifies Markdown decision tables in-process using Python 3.11+ standard library only (no `z3` required; `--emit-smt2` optionally exports SMT-LIB2).
 When optional CLIs you install on `PATH` are available, namely [`elinvar`](https://github.com/rustborg/elinvar)
 (Alloy 6 relational and SQL schema model finder) or [`Z3`](https://github.com/Z3Prover/z3) (SMT solver
 for numeric limits and decision tables), either skill may run bounded relational, SQL schema,
@@ -189,7 +188,7 @@ Passing selected checks does not establish every requirement or error path.
 Use the shared [principles](shared/principles.md), [artifact conventions](shared/artifacts.md), and
 [writing guidance](shared/writing.md) to understand the expected distinctions. Follow repository
 conventions where they already govern the work. You can also run
-[shared/check_artifact.py](shared/check_artifact.py) (Python 3.10+ standard library only) as an
+[shared/check_artifact.py](shared/check_artifact.py) (Python 3.11+ and PyYAML) as an
 optional mechanical check for default Preflight front matter, ADR headings, and requirement IDs,
 and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs, supersession
 symmetry and cycles, stale references, requirement coverage, and repository grounding. Mechanical
@@ -203,7 +202,7 @@ The assessment remains read-only and reports actual scope, material mismatches a
 
 ## Install the skills
 
-Use Python 3.10 or later for installation. The installer uses the standard library.
+Use Python 3.11 or later for installation. The installer uses the standard library.
 
 For a project installation, run this command from the Preflight checkout. The destination must be
 the root of a Git worktree:
@@ -267,8 +266,8 @@ python3 deploy.py uninstall --repo /path/to/project \
 ```
 
 Substitute `--user` or `--target /path/to/skills` for other destinations. Existing physical user copies are backed
-up before conversion to links. Snapshot updates and removal preserve managed copies in backups.
-For snapshot recovery, use `restore --backup <id>` with one skill name. Read
+up before conversion to links, while isolated snapshot `install`, `reinstall` (preserving local unknown files), and
+`uninstall` replace packages atomically without snapshot backup archives. Read
 `python3 deploy.py --help` for the exact options. Unrelated skills and files are preserved.
 
 ## Configure models when you need delegation
@@ -308,7 +307,7 @@ methodology. They do not establish that Preflight fully implements each method o
 
 ## Check the package when you contribute
 
-Run these checks from the Preflight checkout. Runtime uses Python 3.10+ and PyYAML; development checks add uv, mypy, pytest, and Ruff (set `PREFLIGHT_REQUIRE_Z3=1` when verifying Z3 fail-closed solver checks):
+Run these checks from the Preflight checkout. Runtime uses Python 3.11+ and PyYAML; development checks add uv, mypy, pytest, and Ruff:
 
 ```sh
 uv run --locked mypy --config-file pyproject.toml

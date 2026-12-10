@@ -29,7 +29,7 @@ Use `author` for Draft and substantive Revise, `reviewer` for Review and semanti
 
 ## Configure overrides
 
-For one-time catalog discovery, override preview, and Antigravity or Claude setup using [configure_models.py](configure_models.py), see [configure-models.md](configure-models.md).
+For catalog-validated override preview (`--dry-run`) and atomic writes across Codex, Claude Code, or Antigravity using [configure_models.py](configure_models.py), see [configure-models.md](configure-models.md).
 
 ## Resolve an assignment
 
