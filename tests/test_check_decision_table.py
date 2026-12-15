@@ -1,5 +1,4 @@
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,9 +10,6 @@ SCRIPT = ROOT / "shared" / "check_decision_table.py"
 
 sys.path.insert(0, str(ROOT / "shared"))
 import check_decision_table  # noqa: E402
-
-_Z3_AVAILABLE = shutil.which("z3") is not None
-_Z3_SKIP_REASON = "z3 executable not found on PATH"
 
 
 class CheckDecisionTableCliTests(unittest.TestCase):
@@ -346,57 +342,14 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             0, res_neg_ok.returncode, res_neg_ok.stdout + res_neg_ok.stderr
         )
 
-    def test_emit_smt2_works_without_z3(self) -> None:
+    def test_emit_smt2_flag_is_rejected(self) -> None:
         doc = self.write(
-            "smt_sample.md",
-            """
-<!-- decision-table: hit_policy=unique; inputs=member:bool,item:enum(ordinary,restricted),temp:int(-10..10); outputs=result -->
-
-| member | item | temp | result |
-| --- | --- | --- | --- |
-| true | != restricted | >= 0 | allow |
-| true | restricted | >= 0 | deny |
-| false | * | >= 0 | deny |
-| * | * | < 0 | freeze |
-""",
+            "no_smt2.md",
+            "| a | out |\n| --- | --- |\n| true | 1 |\n| false | 0 |\n",
         )
-        res = self.run_cli("--emit-smt2", doc, env={"PATH": "/nonexistent"})
-        self.assertEqual(0, res.returncode, res.stderr)
-        self.assertIn("(declare-datatypes () ((Enum_1", res.stdout)
-        self.assertIn("(- 10)", res.stdout)
-        self.assertIn("(check-sat)", res.stdout)
-
-        res2 = self.run_cli("--emit-smt2", doc, env={"PATH": "/nonexistent"})
-        self.assertEqual(res.stdout, res2.stdout)
-
-    @unittest.skipUnless(_Z3_AVAILABLE, _Z3_SKIP_REASON)
-    def test_emitted_smt2_executes_cleanly_in_z3(self) -> None:
-        doc = self.write(
-            "smt_exec.md",
-            """
-<!-- decision-table: hit_policy=unique; inputs=member:bool,item:enum(ordinary,restricted),temp:int(-10..10); outputs=result -->
-
-| member | item | temp | result |
-| --- | --- | --- | --- |
-| true | != restricted | >= 0 | allow |
-| true | restricted | >= 0 | deny |
-| false | * | >= 0 | deny |
-| * | * | < 0 | freeze |
-""",
-        )
-        res = self.run_cli("--emit-smt2", doc, env={"PATH": "/nonexistent"})
-        self.assertEqual(0, res.returncode, res.stderr)
-        z3_bin = shutil.which("z3")
-        assert z3_bin is not None
-        z3_res = subprocess.run(
-            [z3_bin, "-smt2", "-in"],
-            input=res.stdout,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(0, z3_res.returncode, z3_res.stdout + z3_res.stderr)
-        self.assertNotIn("(error", z3_res.stdout)
+        res = self.run_cli("--emit-smt2", doc)
+        self.assertEqual(2, res.returncode, res.stdout + res.stderr)
+        self.assertIn("unrecognized arguments: --emit-smt2", res.stderr)
 
     def test_malformed_inputs_and_symlinks_fail_closed_exit_2(self) -> None:
         bad_cases = [
@@ -451,65 +404,6 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         res_sym = self.run_cli(link)
         self.assertEqual(2, res_sym.returncode)
         self.assertIn("symlinks are not supported", res_sym.stderr)
-
-    def test_multiple_tables_fences_and_index_without_z3(self) -> None:
-        doc_text = """# Specification
-
-```markdown
-| fake | inside_fence |
-| --- | --- |
-| broken prose cell | output |
-```
-
-~~~markdown
-<!-- decision-table: hit_policy=unique; inputs=x:bad_type -->
-| fake | tilde_fence |
-| --- | --- |
-| 1 | 2 |
-~~~
-
-| Option | Notes |
-| --- | --- |
-| Option A | Easy to read prose |
-
-<!-- decision-table:
-  hit_policy=unique;
-  inputs=kind:enum(a, b), count:int(1..10);
-  outputs=tier
--->
-
-| kind | count | tier |
-| --- | --- | --- |
-| `a` | `1..5` | low |
-| `a` | `>= 6` | high |
-| `b` | `*` | flat |
-"""
-        doc = self.write("multi_no_z3.md", doc_text)
-        no_z3 = {"PATH": "/nonexistent"}
-
-        res_idx0 = self.run_cli("--emit-smt2", "--table-index", "0", doc, env=no_z3)
-        self.assertEqual(2, res_idx0.returncode)
-
-        res_idx1 = self.run_cli("--emit-smt2", "--table-index", "1", doc, env=no_z3)
-        self.assertEqual(0, res_idx1.returncode, res_idx1.stdout + res_idx1.stderr)
-        self.assertIn(
-            "(declare-datatypes () ((Enum_0 e_0_0_a e_0_1_b)))", res_idx1.stdout
-        )
-        self.assertIn("(check-sat)", res_idx1.stdout)
-
-        res_stdin = self.run_cli(
-            "--emit-smt2",
-            "--table-index",
-            "1",
-            "-",
-            stdin_text=doc_text,
-            env=no_z3,
-        )
-        self.assertEqual(res_idx1.stdout, res_stdin.stdout)
-
-        res_oob = self.run_cli("--emit-smt2", "--table-index", "2", doc, env=no_z3)
-        self.assertEqual(2, res_oob.returncode)
-        self.assertIn("out of range", res_oob.stderr)
 
     def test_multiple_tables_table_index_fences_and_stdin(self) -> None:
         doc_text = """# Specification
@@ -585,11 +479,6 @@ class CheckDecisionTableCliTests(unittest.TestCase):
             "standalone.md",
             "| a | b | out |\n| - | - | --- |\n| 1, 2 | true | hit |\n| 1, 2 | false | hit |\n| != 1 and != 2 | * | miss |\n",
         )
-        res_smt = self.run_cli(
-            "--emit-smt2", doc, script=standalone, env={"PATH": "/nonexistent"}
-        )
-        self.assertEqual(0, res_smt.returncode, res_smt.stdout + res_smt.stderr)
-        self.assertIn("(check-sat)", res_smt.stdout)
         res_json = self.run_cli(
             "--json", doc, script=standalone, env={"PATH": "/nonexistent"}
         )
@@ -609,11 +498,25 @@ class CheckDecisionTableCliTests(unittest.TestCase):
 | 02 | 00..10 | flat |
 """,
         )
-        res = self.run_cli("--emit-smt2", doc, env={"PATH": "/nonexistent"})
-        self.assertEqual(0, res.returncode, res.stderr)
-        self.assertIn("(declare-datatypes () ((Enum_0 e_0_0_01 e_0_1_02)))", res.stdout)
-        self.assertIn("(= c_0_code e_0_0_01)", res.stdout)
-        self.assertIn("(= c_1_qty 1)", res.stdout)
+        res = self.run_cli("--json", doc, env={"PATH": "/nonexistent"})
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertEqual(
+            [
+                {"name": "code", "domain": "enum(01, 02)"},
+                {"name": "qty", "domain": "int(0..10)"},
+            ],
+            payload["tables"][0]["inputs"],
+        )
+        self.assertEqual(
+            [{"code": "gap", "witness": {"code": "01", "qty": "0"}}],
+            [{"code": f["code"], "witness": f["witness"]} for f in payload["findings"]],
+        )
+        parsed = check_decision_table.parse_tables(doc.read_text(encoding="utf-8"))[0]
+        self.assertEqual(
+            check_decision_table.EnumDomain(("01", "02")), parsed.inputs[0].domain
+        )
+        self.assertEqual(check_decision_table.IntDomain(0, 10), parsed.inputs[1].domain)
 
         bad_enum = self.write(
             "zero_padded_enum_bad.md",
@@ -629,7 +532,7 @@ class CheckDecisionTableCliTests(unittest.TestCase):
         self.assertEqual(2, res_bad.returncode)
         self.assertIn("not in enum", res_bad.stderr)
 
-    def test_zero_padded_enum_live_z3_reports_raw_token_witness(self) -> None:
+    def test_zero_padded_enum_reports_raw_token_witness(self) -> None:
         gap_doc = self.write(
             "zero_padded_gap.md",
             """

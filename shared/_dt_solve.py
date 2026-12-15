@@ -1,9 +1,8 @@
-"""Pure-Python coordinate-compressed decision-table solver and SMT-LIB2 emitter."""
+"""Pure-Python coordinate-compressed decision-table solver."""
 
 from __future__ import annotations
 
 import operator
-import re
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -17,7 +16,6 @@ from _dt_model import (
     CellPred,
     ColumnSpec,
     DecisionTable,
-    Domain,
     EnumDomain,
     Eq,
     FindingCode,
@@ -363,164 +361,3 @@ def verify_table(
         )
     )
     return findings
-
-
-def _smt_int(value: int) -> str:
-    return f"(- {-value})" if value < 0 else str(value)
-
-
-def _smt_slug(name: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", name).strip("_")
-    return cleaned[:24] if cleaned else fallback
-
-
-def _smt_eq(var: str, domain: Domain, value: str, enum_map: dict[str, str]) -> str:
-    match domain:
-        case BoolDomain():
-            return f"(= {var} {value})"
-        case TriDomain():
-            return f"(= {var} tri_{value})"
-        case IntDomain():
-            return f"(= {var} {_smt_int(int(value))})"
-        case EnumDomain():
-            return f"(= {var} {enum_map[value]})"
-        case _:
-            assert_never(domain)
-
-
-def _smt_cmp(var: str, pred: IntCmp) -> str:
-    lit = _smt_int(pred.value)
-    if pred.op == "=":
-        return f"(= {var} {lit})"
-    if pred.op == "!=":
-        return f"(not (= {var} {lit}))"
-    return f"({pred.op} {var} {lit})"
-
-
-def _smt_pred(
-    var: str, domain: Domain, pred: CellPred, enum_map: dict[str, str]
-) -> str:
-    match pred:
-        case Wildcard():
-            return "true"
-        case AllOf(preds):
-            parts = [_smt_pred(var, domain, sub, enum_map) for sub in preds]
-            return parts[0] if len(parts) == 1 else f"(and {' '.join(parts)})"
-        case Eq(val) | Neq(val):
-            expr = _smt_eq(var, domain, val, enum_map)
-            return expr if isinstance(pred, Eq) else f"(not {expr})"
-        case OneOf(vals):
-            clauses = [_smt_eq(var, domain, v, enum_map) for v in vals]
-            return clauses[0] if len(clauses) == 1 else f"(or {' '.join(clauses)})"
-        case IntCmp():
-            return _smt_cmp(var, pred)
-        case IntRange(lo=lo, hi=hi):
-            return f"(and (<= {_smt_int(lo)} {var}) (<= {var} {_smt_int(hi)}))"
-        case _:
-            assert_never(pred)
-
-
-def _smt_declarations(
-    table: DecisionTable,
-) -> tuple[list[str], list[str], list[dict[str, str]]]:
-    lines: list[str] = ["(set-logic ALL)"]
-    assertions: list[str] = []
-    col_vars: list[str] = []
-    enum_maps: list[dict[str, str]] = []
-    if any(isinstance(c.domain, TriDomain) for c in table.inputs):
-        lines.append("(declare-datatypes () ((Tri tri_true tri_false tri_unknown)))")
-    for idx, col in enumerate(table.inputs):
-        var = f"c_{idx}_{_smt_slug(col.name, 'col')}"
-        col_vars.append(var)
-        dom = col.domain
-        if isinstance(dom, BoolDomain):
-            lines.append(f"(declare-const {var} Bool)")
-        elif isinstance(dom, TriDomain):
-            lines.append(f"(declare-const {var} Tri)")
-        elif isinstance(dom, IntDomain):
-            lines.append(f"(declare-const {var} Int)")
-            if dom.lo is not None:
-                assertions.append(f"(assert (<= {_smt_int(dom.lo)} {var}))")
-            if dom.hi is not None:
-                assertions.append(f"(assert (<= {var} {_smt_int(dom.hi)}))")
-        else:
-            vmap = {
-                v: f"e_{idx}_{vi}_{_smt_slug(v, 'v')}"
-                for vi, v in enumerate(dom.values)
-            }
-            lines.append(
-                f"(declare-datatypes () ((Enum_{idx} {' '.join(vmap.values())})))"
-            )
-            lines.append(f"(declare-const {var} Enum_{idx})")
-            enum_maps.append(vmap)
-            continue
-        enum_maps.append({})
-    return [*lines, *assertions], col_vars, enum_maps
-
-
-def _smt_checks(table: DecisionTable) -> list[tuple[str, str]]:
-    n_rows = len(table.rows)
-    checks = [
-        (f"table {table.table_index} row {r.row_num} premise sat", f"(assert _row_{i})")
-        for i, r in enumerate(table.rows)
-    ]
-    if table.hit_policy == "unique":
-        checks.extend(
-            (
-                f"table {table.table_index} rows {table.rows[i].row_num} and {table.rows[j].row_num} overlap",
-                f"(assert (and _row_{i} _row_{j}))",
-            )
-            for i in range(n_rows)
-            for j in range(i + 1, n_rows)
-        )
-    elif table.hit_policy == "first":
-        checks.extend(
-            (
-                f"table {table.table_index} row {table.rows[k].row_num} reachability",
-                f"(assert (and _row_{k} (not _prefix_{k - 1})))",
-            )
-            for k in range(1, n_rows)
-        )
-    elif table.hit_policy == "all":
-        checks.extend(
-            (
-                f"table {table.table_index} rows {table.rows[i].row_num} and {table.rows[j].row_num} conflicting overlap",
-                f"(assert (and _row_{i} _row_{j}))",
-            )
-            for i in range(n_rows)
-            for j in range(i + 1, n_rows)
-            if table.rows[i].outputs != table.rows[j].outputs
-        )
-    disj = (
-        "_row_0"
-        if n_rows == 1
-        else f"(or {' '.join(f'_row_{i}' for i in range(n_rows))})"
-    )
-    checks.append((f"table {table.table_index} completeness", f"(assert (not {disj}))"))
-    return checks
-
-
-def _emit_table_smt2(table: DecisionTable) -> str:
-    lines, col_vars, enum_maps = _smt_declarations(table)
-    for r_i, row in enumerate(table.rows):
-        exprs = [
-            _smt_pred(col_vars[i], col.domain, row.inputs[i], enum_maps[i])
-            for i, col in enumerate(table.inputs)
-        ]
-        body = exprs[0] if len(exprs) == 1 else f"(and {' '.join(exprs)})"
-        lines.append(f"(define-fun _row_{r_i} () Bool {body})")
-    n_rows = len(table.rows)
-    if table.hit_policy == "first" and n_rows >= 2:
-        lines.append("(define-fun _prefix_0 () Bool _row_0)")
-        lines.extend(
-            f"(define-fun _prefix_{k} () Bool (or _prefix_{k - 1} _row_{k}))"
-            for k in range(1, n_rows - 1)
-        )
-    for label, assertion in _smt_checks(table):
-        lines.extend((f"; {label}", "(push 1)", assertion, "(check-sat)", "(pop 1)"))
-    return "\n".join(lines) + "\n"
-
-
-def emit_smt2(tables: Sequence[DecisionTable]) -> str:
-    """Emit deterministic SMT-LIB2 scripts for all checks across the given tables."""
-    return "\n(reset)\n\n".join(_emit_table_smt2(table) for table in tables)

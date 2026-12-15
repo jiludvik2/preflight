@@ -34,7 +34,7 @@ Separate architectural choices from technical realization and read only needed r
 - [Architecture](references/architecture.md) for component boundaries, interfaces, main technology choices, and required system context diagrams on created or revised architecture docs.
 - [Decisions](references/decisions.md) for the required ADR structure, admission, authoring, substantive revision, verification, and review.
 - [Technical contracts](references/technical-contracts.md) for technical designs, resource limits, standard code sets, protocols, HTTP contracts, and [internal Python contract defaults](references/technical-contracts.md#internal-python-contracts).
-- [Models](references/models.md) to select the smallest set of materially useful technical views on Draft and substantive Revise, plus [deterministic table and diagram checks](references/models.md#authority-and-proof) (`check_decision_table.py`, `check_mermaid.py`) and optional Elinvar or Z3 checks when on `PATH` (Review and Validate assess model gaps read-only).
+- [Models](references/models.md) to select the smallest set of materially useful technical views on Draft and substantive Revise, plus [deterministic table and diagram checks](references/models.md#authority-and-proof) (`check_decision_table.py`, `check_mermaid.py`) and optional Elinvar checks when on `PATH` (Review and Validate assess model gaps read-only).
 - [Artifact conventions](../../shared/artifacts.md) for revisions, supersession, and retained design amendments.
 - [Execution handoff](../../shared/execution-handoff.md) when handing work to an execution lead or changing in-flight work.
 - [Investigation guidance](../../shared/principles.md#investigate-disputed-premises) for consequential disputed factual premises.

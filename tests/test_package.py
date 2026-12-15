@@ -273,19 +273,6 @@ class PackageTests(unittest.TestCase):
                     )
                     self.assertEqual("verified", json.loads(table_ok.stdout)["status"])
 
-                    table_res = subprocess.run(
-                        [sys.executable, str(table_script), "-", "--emit-smt2"],
-                        input=decision_table_doc,
-                        capture_output=True,
-                        text=True,
-                        cwd=root,
-                        env=env,
-                    )
-                    self.assertEqual(
-                        0, table_res.returncode, table_res.stdout + table_res.stderr
-                    )
-                    self.assertIn("(check-sat)", table_res.stdout)
-
                     artifact_res = subprocess.run(
                         [
                             sys.executable,
@@ -317,6 +304,10 @@ class PackageTests(unittest.TestCase):
             "formal-verify",
             "tinyfish",
             "/Users/",
+            "--emit-smt2",
+            "relational-and-numeric-model-checks",
+            "z3",
+            "Z3",
         )
         targets = [
             ROOT / "deploy.py",

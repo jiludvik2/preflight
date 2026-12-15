@@ -32,7 +32,7 @@ from _dt_model import (  # noqa: E402
     read_source_text,
 )
 from _dt_parse import _validate_hit_policy, parse_tables as parse_tables  # noqa: E402
-from _dt_solve import emit_smt2 as emit_smt2, verify_table as verify_table  # noqa: E402
+from _dt_solve import verify_table as verify_table  # noqa: E402
 
 
 def _domain_label(domain: Domain) -> str:
@@ -115,9 +115,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="maximum solver DFS steps",
     )
     parser.add_argument(
-        "--emit-smt2", action="store_true", help="emit SMT-LIB2 without checking"
-    )
-    parser.add_argument(
         "--json", dest="as_json", action="store_true", help="emit JSON report"
     )
     return parser
@@ -173,9 +170,6 @@ def main(argv: list[str] | None = None) -> int:
             outputs_spec=args.outputs,
             table_index=args.table_index,
         )
-        if args.emit_smt2:
-            sys.stdout.write(emit_smt2(tables))
-            return 0
         results = [
             TableResult(
                 table=t,
