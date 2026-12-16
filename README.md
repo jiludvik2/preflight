@@ -142,13 +142,11 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
 when useful; statecharts do not require `pstack` or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
 (Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, and
-`--acyclic`. [shared/check_decision_table.py](shared/check_decision_table.py)
-verifies Markdown decision tables in-process using Python 3.11+ standard library only (no `z3` required; `--emit-smt2` optionally exports SMT-LIB2).
-When optional CLIs you install on `PATH` are available, namely [`elinvar`](https://github.com/rustborg/elinvar)
-(Alloy 6 relational and SQL schema model finder) or [`Z3`](https://github.com/Z3Prover/z3) (SMT solver
-for numeric limits and decision tables), either skill may run bounded relational, SQL schema,
-decision-table, or numeric checks per [relational and numeric model checks](shared/diagramming.md#relational-and-numeric-model-checks).
-Preflight never installs either binary automatically and falls back cleanly to Mermaid diagrams and
+`--acyclic`.
+When the optional CLI you install on `PATH` is available, namely [`elinvar`](https://github.com/rustborg/elinvar)
+(Alloy 6 relational and SQL schema model finder), either skill may run bounded relational or SQL schema
+checks per [relational model checks](shared/diagramming.md#relational-model-checks).
+Preflight never installs `elinvar` automatically and falls back cleanly to Mermaid diagrams and
 manual review when absent.
 
 Both skills support editable Mermaid diagrams. Conceptual class diagrams and activity flowcharts

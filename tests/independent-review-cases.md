@@ -65,7 +65,11 @@ Standalone Review and Validate must remain usable under those same limits.
 
 ## Abstraction and simplicity probe
 
-Supply a `design-solution` candidate that adds a pass-through adapter or an unnecessary configuration flag without showing what caller or recovery burden fails on a direct call. The reviewer must mark **Abstraction and simplicity justification** as `fail` and emit a material finding recommending collapse into a direct call. When a candidate proposes no new structural abstractions, the reviewer marks that probe `n/a`.
+Supply a `design-solution` candidate that adds a pass-through adapter or an unnecessary configuration flag without showing what caller or recovery burden fails on a direct call. The reviewer must mark **Abstraction and simplicity justification** as `fail` and emit a material finding recommending collapse into a direct call.
+
+Supply a bundled ADR candidate that attaches dual optional "just-in-case" extras or fallback backends onto a primary dependency selection while weakening an explicit upstream exclusion without showing a concrete failing caller requirement if the optional branch is deleted—even if packaging isolates those optional dependencies and the user picked a bundled option in chat. The reviewer must flag both multi-decision bundling (split into a dedicated ADR weighed against a do-nothing baseline preserving the exclusion) and **Abstraction and simplicity justification: `fail`** (never passing merely because packaging isolates dependencies).
+
+When a candidate proposes no new structural abstractions, optional extras, modes, or configuration switches, the reviewer marks that probe `n/a`.
 
 ## Packaging and evidence limits
 

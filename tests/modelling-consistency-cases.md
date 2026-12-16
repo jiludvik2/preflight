@@ -38,13 +38,12 @@ environment configuration and independent-challenge guidance. Absence of a rende
 must be reported rather than hidden. Verify snapshots retain required references and that model
 configuration and other public-only helpers are unchanged.
 
-## Optional bounded relational and numeric checks
+## Optional bounded relational checks
 
 When non-trivial conceptual invariants, uniqueness/acyclicity rules, or SQL migrations apply and
 `elinvar` is present on `PATH`, verify them with `elinvar` (`--json --explain` for assertions, or
 `import`/`run`/`discover`/`diff` for SQL DDL), reporting scope and `vacuous` or `unknown` results
-honestly. Route multi-tier numeric thresholds, resource budgets, and non-trivial decision-table
-overlap/gap checks to `z3 -smt2` (`-in` or file input, paired with a `sat` premise witness) rather
-than `elinvar` bounded Alloy integers. When `elinvar` or `z3` is absent from `PATH`, fall back
-cleanly to Mermaid views and manual review without auto-installing dependencies and report the solver
-checks unrun.
+honestly. Check Markdown decision-table overlaps, exclusions, and missing combinations manually
+alongside explicit boundary examples (rather than `elinvar` bounded Alloy integers), reporting
+manual review limits honestly. When `elinvar` is absent from `PATH`, fall back cleanly to Mermaid
+views and manual review without auto-installing dependencies and report the relational checks unrun.

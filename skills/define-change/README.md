@@ -121,9 +121,8 @@ require full UML or executable DMN notation.
 
 State models use Mermaid state diagrams and their supported state-machine features. Source
 review, syntax, rendering and viewer checks remain distinct. No pstack or formal checker is required;
-when optional [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational model finder) or
-[`Z3`](https://github.com/Z3Prover/z3) (SMT solver) CLIs are already on `PATH`, optional bounded
-relational invariants and decision or numeric checks run under
+when the optional [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational model finder) CLI is
+already on `PATH`, optional bounded relational invariant checks run under
 [model verification guidance](references/models.md#verify-and-report) and fall back cleanly when absent.
 
 For model selection by the skill:
