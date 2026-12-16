@@ -137,17 +137,6 @@ class PackageTests(unittest.TestCase):
                 "",
             ]
         )
-        decision_table_doc = "\n".join(
-            [
-                "<!-- decision-table: hit_policy=unique; inputs=member:bool; outputs=discount -->",
-                "",
-                "| member | discount |",
-                "| --- | --- |",
-                "| true | 10 |",
-                "| false | 0 |",
-                "",
-            ]
-        )
         requirements_doc = "\n".join(
             [
                 "---",
@@ -239,11 +228,10 @@ class PackageTests(unittest.TestCase):
                 with self.subTest(skill=name):
                     shared_dir = target / name / "references" / "_shared"
                     mermaid_script = shared_dir / "check_mermaid.py"
-                    table_script = shared_dir / "check_decision_table.py"
                     artifact_script = shared_dir / "check_artifact.py"
                     self.assertTrue(mermaid_script.is_file())
-                    self.assertTrue(table_script.is_file())
                     self.assertTrue(artifact_script.is_file())
+                    self.assertFalse((shared_dir / "check_decision_table.py").exists())
 
                     mermaid_res = subprocess.run(
                         [sys.executable, str(mermaid_script), "-", "--json"],
@@ -259,19 +247,6 @@ class PackageTests(unittest.TestCase):
                         mermaid_res.stdout + mermaid_res.stderr,
                     )
                     self.assertIs(json.loads(mermaid_res.stdout)["ok"], True)
-
-                    table_ok = subprocess.run(
-                        [sys.executable, str(table_script), "-", "--json"],
-                        input=decision_table_doc,
-                        capture_output=True,
-                        text=True,
-                        cwd=root,
-                        env=env,
-                    )
-                    self.assertEqual(
-                        0, table_ok.returncode, table_ok.stdout + table_ok.stderr
-                    )
-                    self.assertEqual("verified", json.loads(table_ok.stdout)["status"])
 
                     artifact_res = subprocess.run(
                         [
@@ -306,6 +281,8 @@ class PackageTests(unittest.TestCase):
             "/Users/",
             "--emit-smt2",
             "relational-and-numeric-model-checks",
+            "check_decision_table",
+            "deterministic-decision-table",
             "z3",
             "Z3",
         )

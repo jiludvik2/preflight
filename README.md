@@ -142,8 +142,7 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
 when useful; statecharts do not require `pstack` or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
 (Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, and
-`--acyclic`. [shared/check_decision_table.py](shared/check_decision_table.py)
-verifies Markdown decision tables in-process using Python 3.11+ standard library only.
+`--acyclic`.
 When the optional CLI you install on `PATH` is available, namely [`elinvar`](https://github.com/rustborg/elinvar)
 (Alloy 6 relational and SQL schema model finder), either skill may run bounded relational or SQL schema
 checks per [relational model checks](shared/diagramming.md#relational-model-checks).

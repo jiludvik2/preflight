@@ -38,13 +38,12 @@ environment configuration and independent-challenge guidance. Absence of a rende
 must be reported rather than hidden. Verify snapshots retain required references and that model
 configuration and other public-only helpers are unchanged.
 
-## Optional bounded relational and decision-table checks
+## Optional bounded relational checks
 
 When non-trivial conceptual invariants, uniqueness/acyclicity rules, or SQL migrations apply and
 `elinvar` is present on `PATH`, verify them with `elinvar` (`--json --explain` for assertions, or
 `import`/`run`/`discover`/`diff` for SQL DDL), reporting scope and `vacuous` or `unknown` results
-honestly. Verify Markdown decision-table overlap, shadowing, and gap coverage with
-`check_decision_table.py` (Python standard library, rather than `elinvar` bounded Alloy integers),
-reporting findings and any `unknown` solver limits honestly. When `elinvar` is absent from `PATH`,
-fall back cleanly to Mermaid views and manual review without auto-installing dependencies and report
-the relational checks unrun.
+honestly. Check Markdown decision-table overlaps, exclusions, and missing combinations manually
+alongside explicit boundary examples (rather than `elinvar` bounded Alloy integers), reporting
+manual review limits honestly. When `elinvar` is absent from `PATH`, fall back cleanly to Mermaid
+views and manual review without auto-installing dependencies and report the relational checks unrun.
