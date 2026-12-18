@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
+import tomllib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +19,12 @@ SOURCE_ROOT = Path(__file__).resolve().parent
 FORMAT = 1
 RECEIPT = ".preflight-owner.json"
 SKILLS = ("define-change", "design-solution")
+SEMVER_RE = re.compile(
+    r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
 
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
@@ -48,6 +56,22 @@ class Target:
 
 def fail(message: str) -> NoReturn:
     raise DeploymentError(message)
+
+
+def read_source_version(root: Path | None = None) -> str:
+    pyproject = (root or SOURCE_ROOT) / "pyproject.toml"
+    _check_ancestors(pyproject, label="project metadata")
+    if not pyproject.is_file():
+        fail(f"project metadata is missing: {pyproject}")
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        fail(f"project metadata is malformed: {exc}")
+    project: object = data.get("project")
+    version: object = project.get("version") if isinstance(project, dict) else None
+    if not isinstance(version, str) or not SEMVER_RE.fullmatch(version):
+        fail(f"project version must be valid SemVer: {version!r}")
+    return version
 
 
 def _check_ancestors(path: Path, *, label: str) -> None:
@@ -108,7 +132,18 @@ def _read_receipt(package: Path, skill: str) -> tuple[str, ...]:
     ):
         fail(f"target for {skill} is unowned or has a malformed receipt")
     pkg_id, managed = data.get("package_id"), data.get("managed_files")
-    if not isinstance(pkg_id, str) or not pkg_id or not isinstance(managed, list):
+    if (
+        not isinstance(pkg_id, str)
+        or not pkg_id
+        or not isinstance(managed, list)
+        or (
+            "version" in data
+            and (
+                not isinstance(data["version"], str)
+                or not SEMVER_RE.fullmatch(data["version"])
+            )
+        )
+    ):
         fail(f"target for {skill} has a malformed receipt")
     names: list[str] = []
     for item in managed:
@@ -147,6 +182,7 @@ def _source_paths(spec: SkillSpec) -> set[str]:
 
 
 def _check_source_spec(spec: SkillSpec) -> None:
+    read_source_version()
     _check_ancestors(spec.source, label=f"source {spec.name}")
     _check_tree(spec.source, label=f"source {spec.name}")
     _check_tree(SOURCE_ROOT / "shared", label="source shared guidance")
@@ -233,6 +269,7 @@ def _stage_package(spec: SkillSpec, target: Target, pkg_id: str) -> Path:
             {
                 "format": FORMAT,
                 "skill": spec.name,
+                "version": read_source_version(),
                 "package_id": pkg_id,
                 "managed_files": managed,
             },

@@ -1,6 +1,8 @@
 ---
 name: define-change
 description: Establish or revise the intended behavior and domain meaning of a bounded product change, including recovering requirements and domain models from an existing system. Use for requirements briefs, domain models and context relationships, their assessment, and requirements and domain visualisations. Not for free-form exploration, implementation planning, or technical design.
+metadata:
+  version: "0.7.0"
 ---
 
 # Define change
