@@ -34,6 +34,9 @@ class DeployTests(unittest.TestCase):
         (self.source / "shared" / "common.md").write_text("original\n")
         (self.source / "config").mkdir()
         (self.source / "config/model-roles.default.yaml").write_text("version: 2\n")
+        (self.source / "pyproject.toml").write_text(
+            '[project]\nname = "preflight-checks"\nversion = "0.7.0"\n'
+        )
         self.target = self.base / "target" / "skills"
         self.output = io.StringIO()
         self.home = self.base / "home"
@@ -54,7 +57,7 @@ class DeployTests(unittest.TestCase):
             (ROOT / "skill_install.py").read_text()
         )
         return subprocess.run(
-            ["python3", str(copied), *args],
+            [sys.executable, "-S", str(copied), *args],
             text=True,
             capture_output=True,
             env={"PATH": "/usr/bin:/bin"},
@@ -87,6 +90,55 @@ class DeployTests(unittest.TestCase):
         )
         receipt = json.loads((package / ".preflight-owner.json").read_text())
         self.assertIn("SKILL.md", receipt["managed_files"])
+        self.assertEqual("0.7.0", receipt["version"])
+
+    def test_legacy_unversioned_receipt_reinstalls_and_bad_version_fails_closed(
+        self,
+    ) -> None:
+        self.assertEqual(
+            0,
+            self.install_source(
+                "install", "--target", str(self.target), "define-change"
+            ),
+        )
+        receipt_path = self.target / "define-change" / ".preflight-owner.json"
+        legacy = json.loads(receipt_path.read_text())
+        legacy.pop("version", None)
+        receipt_path.write_text(json.dumps(legacy, indent=2) + "\n")
+
+        self.assertEqual(
+            0,
+            self.install_source(
+                "reinstall", "--target", str(self.target), "define-change"
+            ),
+        )
+        updated = json.loads(receipt_path.read_text())
+        self.assertEqual("0.7.0", updated["version"])
+
+        for bad_version in ("not-semver", "1.0.0-01", 123, None):
+            with self.subTest(bad_version=bad_version):
+                broken = dict(updated, version=bad_version)
+                receipt_path.write_text(json.dumps(broken, indent=2) + "\n")
+                for op in ("reinstall", "uninstall"):
+                    self.assertEqual(
+                        2,
+                        self.install_source(
+                            op, "--target", str(self.target), "define-change"
+                        ),
+                    )
+                    self.assertTrue((self.target / "define-change").is_dir())
+        receipt_path.write_text(json.dumps(updated, indent=2) + "\n")
+
+        (self.source / "pyproject.toml").write_text(
+            '[project]\nname = "preflight-checks"\nversion = "not-semver"\n'
+        )
+        self.assertEqual(
+            2,
+            self.install_source(
+                "install", "--target", str(self.target), "design-solution"
+            ),
+        )
+        self.assertFalse((self.target / "design-solution").exists())
 
     def test_unknown_skill_fails_before_any_write(self) -> None:
         for operation in ("install", "reinstall", "uninstall"):

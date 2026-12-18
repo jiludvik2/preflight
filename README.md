@@ -319,6 +319,13 @@ and configuration commands against a temporary target and a disposable project. 
 establish the properties they check. They do not establish the correctness of generated designs or
 an agent's adherence to the instructions.
 
+## Versioning
+
+Preflight follows [Semantic Versioning](https://semver.org/) (`0.x.y` while pre-1.0). The release
+version is declared in [pyproject.toml](pyproject.toml) (`project.version`), mirrored in each
+skill's YAML frontmatter (`metadata.version`), recorded in isolated snapshot receipts
+(`.preflight-owner.json`), and summarized in [CHANGELOG.md](CHANGELOG.md) and GitHub Releases.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

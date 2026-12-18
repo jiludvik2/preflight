@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ("define-change", "design-solution")
+
+sys.path.insert(0, str(ROOT))
+import deploy as deploy_mod  # noqa: E402
+
 LINK = re.compile(r"\]\(([^)]+)\)")
 
 
@@ -226,6 +231,14 @@ class PackageTests(unittest.TestCase):
 
             for name in SKILLS:
                 with self.subTest(skill=name):
+                    receipt = json.loads(
+                        (target / name / ".preflight-owner.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    self.assertEqual(
+                        deploy_mod.read_source_version(ROOT), receipt["version"]
+                    )
                     shared_dir = target / name / "references" / "_shared"
                     mermaid_script = shared_dir / "check_mermaid.py"
                     artifact_script = shared_dir / "check_artifact.py"
@@ -308,6 +321,29 @@ class PackageTests(unittest.TestCase):
             for term in forbidden:
                 with self.subTest(path=path.relative_to(ROOT), term=term):
                     self.assertNotIn(term, filtered)
+
+    def test_version_metadata_and_changelog_are_synchronized(self) -> None:
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        version = pyproject["project"]["version"]
+        self.assertRegex(version, deploy_mod.SEMVER_RE)
+        self.assertEqual(version, deploy_mod.read_source_version(ROOT))
+
+        for name in SKILLS:
+            with self.subTest(skill=name):
+                content = (ROOT / "skills" / name / "SKILL.md").read_text(
+                    encoding="utf-8"
+                )
+                frontmatter = yaml.safe_load(content.split("---", 2)[1])
+                self.assertEqual(version, frontmatter["metadata"]["version"])
+
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        releases = [
+            match.group(1)
+            for match in re.finditer(r"^## \[([^\]]+)\]", changelog, re.MULTILINE)
+            if match.group(1) != "Unreleased"
+        ]
+        self.assertTrue(releases)
+        self.assertEqual(version, releases[0])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 ---
 name: design-solution
 description: Recover, establish or assess architecture and technical contracts, including component boundaries, ADRs, technical designs, API contracts and useful technical models. Use for documenting an existing implementation, a bounded solution or its review. Not for free-form exploration, empirical data or limit analysis, re-running settled comparisons, routine code structure, execution planning or implementation.
+metadata:
+  version: "0.7.0"
 ---
 
 # Design solution
