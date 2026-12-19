@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate structural invariants of Mermaid flowcharts and statecharts."""
+"""Validate structural invariants of Mermaid flowcharts, statecharts, ERDs, and class diagrams."""
 
 from __future__ import annotations
 
@@ -17,20 +17,24 @@ _SHARED_DIR = Path(__file__).resolve().parent
 if str(_SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(_SHARED_DIR))
 
+import _mermaid_models as _mm  # noqa: E402
 from _preflight_io import (  # noqa: E402
     MAX_BYTES as MAX_BYTES,
     IoError,
+    extract_glossary_terms,
     iter_fenced_blocks,
+    read_regular_text as _io_read_regular_text,
     read_source_text as _io_read_source_text,
+    unwrap_mermaid_label,
 )
 
 _FLOWCHART_RE = re.compile(r"^(?:flowchart|graph)\b", re.IGNORECASE)
 _STATECHART_RE = re.compile(r"^stateDiagram(?:-v2)?\b", re.IGNORECASE)
+_ERD_RE = re.compile(r"^erDiagram\b", re.IGNORECASE)
+_CLASS_RE = re.compile(r"^classDiagram\b", re.IGNORECASE)
 _SKIPPED_HEADERS = frozenset(
     {
         "sequencediagram",
-        "classdiagram",
-        "erdiagram",
         "gantt",
         "pie",
         "gitgraph",
@@ -146,6 +150,10 @@ def _classify_header(hdr_text: str, hdr_line: int) -> tuple[str, str]:
         return "flowchart", tok
     if _STATECHART_RE.match(hdr_text):
         return "statechart", tok
+    if _ERD_RE.match(hdr_text):
+        return "erd", tok
+    if _CLASS_RE.match(hdr_text):
+        return "classdiagram", tok
     if tok.lower() in _SKIPPED_HEADERS:
         return "skipped", tok
     raise InputError(
@@ -189,7 +197,7 @@ def _parse_block(
         cleaned = _strip_comment(text).strip()
         if hdr_info is None and cleaned:
             hdr_info = (line_no, cleaned)
-        elif hdr_info is not None and text.strip():
+        elif text.strip():
             body.append((line_no, text))
     if hdr_info is None:
         raise InputError(
@@ -218,6 +226,8 @@ def _extract_blocks(text: str, source: str) -> list[_RawBlock]:
                 is_raw = bool(
                     _FLOWCHART_RE.match(s)
                     or _STATECHART_RE.match(s)
+                    or _ERD_RE.match(s)
+                    or _CLASS_RE.match(s)
                     or s.split()[0].rstrip(";").lower() in _SKIPPED_HEADERS
                 )
                 break
@@ -264,7 +274,7 @@ def _consume_simple_edge(stmt: str, idx: int) -> tuple[str, str, int] | None:
         return None
     ws = end + len(stmt[end:]) - len(stmt[end:].lstrip(" \t"))
     if ws < len(stmt) and stmt[ws] == "|" and (cp := stmt.find("|", ws + 1)) != -1:
-        return op, stmt[ws + 1 : cp].strip(), cp + 1
+        return op, unwrap_mermaid_label(stmt[ws + 1 : cp]), cp + 1
     return op, "", end
 
 
@@ -285,14 +295,7 @@ def _consume_text_edge(stmt: str, idx: int) -> tuple[str, str, int] | None:
         elif not in_q and (
             cl := next((c for c in closes if stmt.startswith(c, scan)), None)
         ):
-            lbl = stmt[idx + len(pref) : scan].strip()
-            if len(lbl) >= 2 and lbl[0] == '"' == lbl[-1]:
-                inner = lbl[1:-1]
-                lbl = (
-                    inner[1:-1].strip()
-                    if len(inner) >= 2 and inner[0] == "`" == inner[-1]
-                    else inner.strip()
-                )
+            lbl = unwrap_mermaid_label(stmt[idx + len(pref) : scan])
             result = (pref + cl, lbl, scan + len(cl))
         scan += 1
     return result
@@ -352,26 +355,28 @@ def _split_edge_chain(stmt: str) -> tuple[list[str], list[tuple[str, str, bool]]
     return groups, edges
 
 
-def _parse_node_expr(raw: str, ln: int) -> tuple[str, bool]:
+def _parse_node_expr(raw: str, ln: int) -> tuple[str, bool, str]:
     expr = raw.strip()
     while _CLASS_SUFFIX_RE.search(expr):
         expr = _CLASS_SUFFIX_RE.sub("", expr).strip()
     if not expr:
         raise InputError(f"line {ln}: empty node expression")
     if expr.startswith('"') and expr.endswith('"') and len(expr) >= 2:
-        return expr[1:-1], False
+        inner = unwrap_mermaid_label(expr)
+        return inner, False, inner
     pos = next((i for i, c in enumerate(expr) if c in "[({>"), len(expr))
     if pos == len(expr):
         if _NODE_ID_RE.fullmatch(expr) is None:
             raise InputError(f"line {ln}: invalid node identifier {raw!r}")
-        return expr, False
+        return expr, False, ""
     nid = expr[:pos].strip()
     if _NODE_ID_RE.fullmatch(nid) is None:
         raise InputError(f"line {ln}: invalid node identifier in {raw!r}")
     sp = expr[pos:].strip()
     for op, cl in _SHAPE_DELIMS:
         if sp.startswith(op) and sp.endswith(cl) and len(sp) >= len(op) + len(cl):
-            return nid, (op, cl) == ("{", "}")
+            lbl = unwrap_mermaid_label(sp[len(op) : len(sp) - len(cl)])
+            return nid, (op, cl) == ("{", "}"), lbl
     raise InputError(f"line {ln}: malformed node shape syntax in {raw!r}")
 
 
@@ -379,7 +384,7 @@ def _add_flow_stmt(
     part: str,
     ln: int,
     sub_ids: set[str],
-    nodes: dict[str, tuple[int, int | None]],
+    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
     edges: list[tuple[str, str, str, str, int]],
 ) -> None:
     if (sm := _SUBGRAPH_RE.match(part)) is not None:
@@ -393,13 +398,16 @@ def _add_flow_stmt(
     for grp in groups:
         g_ids: list[str] = []
         for ep in _split_top(grp, "&"):
-            nid, is_diamond = _parse_node_expr(ep, ln)
+            nid, is_diamond, lbl = _parse_node_expr(ep, ln)
             if not ops and nid in sub_ids and not is_diamond:
                 continue
             prev = nodes.get(nid)
+            prev_lbls = prev[2] if prev else ()
+            new_lbls = (*prev_lbls, lbl) if lbl and lbl not in prev_lbls else prev_lbls
             nodes[nid] = (
                 prev[0] if prev else ln,
                 ln if is_diamond else (prev[1] if prev else None),
+                new_lbls,
             )
             g_ids.append(nid)
         parsed.append(g_ids)
@@ -413,8 +421,11 @@ def _add_flow_stmt(
 
 def _parse_flowchart(
     block: _RawBlock,
-) -> tuple[dict[str, tuple[int, int | None]], list[tuple[str, str, str, str, int]]]:
-    nodes: dict[str, tuple[int, int | None]] = {}
+) -> tuple[
+    dict[str, tuple[int, int | None, tuple[str, ...]]],
+    list[tuple[str, str, str, str, int]],
+]:
+    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]] = {}
     edges: list[tuple[str, str, str, str, int]] = []
     sub_ids: set[str] = set()
     for ln, raw_line in block.body_lines:
@@ -465,7 +476,7 @@ def _cycle_path(comp: Sequence[str], adj: dict[str, list[str]]) -> list[str]:
 
 def _flowchart_cycle_findings(
     b_idx: int,
-    nodes: dict[str, tuple[int, int | None]],
+    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
     adj: dict[str, list[str]],
     rev: dict[str, list[str]],
     entries: list[str],
@@ -495,7 +506,7 @@ def _flowchart_cycle_findings(
 
 def _lint_flowchart(
     b_idx: int,
-    nodes: dict[str, tuple[int, int | None]],
+    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
     edges: list[tuple[str, str, str, str, int]],
     *,
     acyclic: bool,
@@ -518,7 +529,7 @@ def _lint_flowchart(
         for n in nodes
         if not rev[n] and not adj[n]
     ]
-    for nid, (_, d_ln) in nodes.items():
+    for nid, (_, d_ln, _) in nodes.items():
         if d_ln is None:
             continue
         if len(outs[nid]) < 2:
@@ -815,8 +826,81 @@ def _summary(blk: _RawBlock, status: str, n_cnt: int, e_cnt: int) -> dict[str, o
     }
 
 
+@dataclass(frozen=True)
+class _LintOpts:
+    acyclic: bool = False
+    allow_traceability_ids: bool = False
+    normalized_erd: bool = False
+    approved_terms: frozenset[str] = frozenset()
+
+
+def _analyze_block(
+    blk: _RawBlock, opts: _LintOpts
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    if blk.kind == "skipped":
+        return _summary(blk, "skipped_diagram_type", 0, 0), []
+    if blk.kind == "flowchart":
+        nodes, edges = _parse_flowchart(blk)
+        findings = _lint_flowchart(blk.block_index, nodes, edges, acyclic=opts.acyclic)
+        findings.extend(
+            _mm.lint_flowchart_opaque_ids(
+                blk.block_index,
+                blk.body_lines,
+                nodes,
+                edges,
+                allow_traceability_ids=opts.allow_traceability_ids,
+            )
+        )
+        findings.extend(
+            _mm.lint_flowchart_placeholders(
+                blk.block_index,
+                blk.body_lines,
+                nodes,
+                edges,
+                approved_terms=opts.approved_terms,
+            )
+        )
+        return _summary(blk, "checked", len(nodes), len(edges)), findings
+    if blk.kind == "erd":
+        n_cnt, e_cnt, findings = _mm.lint_erd_block(
+            blk.block_index, blk.body_lines, normalized_erd=opts.normalized_erd
+        )
+        return _summary(blk, "checked", n_cnt, e_cnt), findings
+    if blk.kind == "classdiagram":
+        n_cnt, e_cnt, findings = _mm.lint_class_diagram_block(
+            blk.block_index, blk.body_lines
+        )
+        return _summary(blk, "checked", n_cnt, e_cnt), findings
+    regs = _parse_statechart(blk)
+    n_cnt = len({s for r in regs.values() for s in r.states})
+    e_cnt = sum(len(r.transitions) for r in regs.values())
+    findings = _lint_statechart(blk.block_index, regs)
+    all_trans = [
+        (src, dst, lbl, ln)
+        for r in regs.values()
+        for src, dst, lbl, _, ln in r.transitions
+    ]
+    findings.extend(
+        _mm.lint_statechart_opaque_ids(
+            blk.block_index,
+            blk.body_lines,
+            all_trans,
+            allow_traceability_ids=opts.allow_traceability_ids,
+        )
+    )
+    findings.extend(
+        _mm.lint_statechart_placeholders(
+            blk.block_index,
+            blk.body_lines,
+            all_trans,
+            approved_terms=opts.approved_terms,
+        )
+    )
+    return _summary(blk, "checked", n_cnt, e_cnt), findings
+
+
 def _analyze(
-    source: str, block_index: int | None, *, acyclic: bool
+    source: str, block_index: int | None, *, opts: _LintOpts
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     if block_index is not None and block_index < 0:
         raise InputError(f"--block-index {block_index} must be >= 0")
@@ -838,20 +922,9 @@ def _analyze(
     summaries: list[dict[str, object]] = []
     findings: list[dict[str, object]] = []
     for blk in raw_blocks:
-        if blk.kind == "skipped":
-            summaries.append(_summary(blk, "skipped_diagram_type", 0, 0))
-        elif blk.kind == "flowchart":
-            nodes, edges = _parse_flowchart(blk)
-            summaries.append(_summary(blk, "checked", len(nodes), len(edges)))
-            findings.extend(
-                _lint_flowchart(blk.block_index, nodes, edges, acyclic=acyclic)
-            )
-        else:
-            regs = _parse_statechart(blk)
-            n_cnt = len({s for r in regs.values() for s in r.states})
-            e_cnt = sum(len(r.transitions) for r in regs.values())
-            summaries.append(_summary(blk, "checked", n_cnt, e_cnt))
-            findings.extend(_lint_statechart(blk.block_index, regs))
+        summary, blk_findings = _analyze_block(blk, opts)
+        summaries.append(summary)
+        findings.extend(blk_findings)
     return summaries, findings
 
 
@@ -867,13 +940,40 @@ def main(argv: list[str] | None = None) -> int:
         "--acyclic", action="store_true", help="fail if a flowchart contains any cycle"
     )
     parser.add_argument(
+        "--allow-traceability-ids",
+        action="store_true",
+        help="allow governance artifact IDs inside workflow nodes and guards",
+    )
+    parser.add_argument(
+        "--normalized-erd",
+        action="store_true",
+        help="enforce normalized 1:N ERD checks even on attribute-free ERDs",
+    )
+    parser.add_argument(
+        "--glossary",
+        action="append",
+        type=Path,
+        default=[],
+        help="governing glossary or dictionary file supplying approved domain terms",
+    )
+    parser.add_argument(
         "--json", dest="as_json", action="store_true", help="emit JSON report"
     )
     args = parser.parse_args(argv)
     try:
-        summaries, findings = _analyze(
-            args.source, args.block_index, acyclic=args.acyclic
+        approved: set[str] = set()
+        for gpath in args.glossary:
+            try:
+                approved.update(extract_glossary_terms(_io_read_regular_text(gpath)))
+            except IoError as error:
+                raise InputError(str(error)) from error
+        opts = _LintOpts(
+            acyclic=args.acyclic,
+            allow_traceability_ids=args.allow_traceability_ids,
+            normalized_erd=args.normalized_erd,
+            approved_terms=frozenset(approved),
         )
+        summaries, findings = _analyze(args.source, args.block_index, opts=opts)
     except InputError as error:
         if args.as_json:
             print(

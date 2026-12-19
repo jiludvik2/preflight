@@ -2,7 +2,7 @@
 name: design-solution
 description: Recover, establish or assess architecture and technical contracts, including component boundaries, ADRs, technical designs, API contracts and useful technical models. Use for documenting an existing implementation, a bounded solution or its review. Not for free-form exploration, empirical data or limit analysis, re-running settled comparisons, routine code structure, execution planning or implementation.
 metadata:
-  version: "0.7.0"
+  version: "0.8.0"
 ---
 
 # Design solution
@@ -17,7 +17,7 @@ Load references lazily in one parallel read batch by operation:
 | --- | --- | --- |
 | Editorial fix, explanation, or `unreviewed working draft` sketch | [working principles](../../shared/principles.md) and one owning reference if needed. | Defer [artifacts.md](../../shared/artifacts.md), [model-selection.md](../../shared/model-selection.md), and [independent-review.md](../../shared/independent-review.md) until finalizing. |
 | Read-only `Review` or `Validate` | [working principles](../../shared/principles.md) and the single owning reference (plus [diagramming](../../shared/diagramming.md) only if models/tables apply). | Skip `model-selection.md`, `independent-review.md`, and `artifacts.md` unless checking front matter. |
-| Durable `Draft` or substantive `Revise` | [working principles](../../shared/principles.md), [independent challenge](../../shared/independent-review.md), and the needed owning reference(s). | Load [artifacts.md](../../shared/artifacts.md) only for front-matter files; load [model-selection.md](../../shared/model-selection.md) only when delegating with overrides or on Codex. |
+| Durable `Draft` or substantive `Revise` | [working principles](../../shared/principles.md), [writing guidance](../../shared/writing.md), [independent challenge](../../shared/independent-review.md), and the needed owning reference(s). | Load [artifacts.md](../../shared/artifacts.md) only for front-matter files; load [model-selection.md](../../shared/model-selection.md) only when delegating with overrides or on Codex; run the [writing rewrite check](../../shared/principles.md#writing-skills) before freezing prose. |
 
 ## Approach
 
@@ -49,7 +49,7 @@ Develop responsibilities, contracts, and selected models together. Start with a 
 
 ### Draft or revise
 
-When [default front matter](../../shared/artifacts.md#default-front-matter) or Mermaid diagrams apply, run [check_artifact.py](../../shared/check_artifact.py) (`--cross-check` for bundles) and [check_mermaid.py](../../shared/check_mermaid.py) together in one combined shell command so mechanical defects are cleared before Step 2 challenge, then finish [independent challenge](../../shared/independent-review.md) including its six mandatory probes (report honestly if unavailable). Verify [model coverage checks](references/models.md#authority-and-proof), [consistency comparison](../../shared/principles.md#compare-related-representations) across views, sibling ADRs, and governing sources, and both comprehension perspectives (human problem/responsibility clarity and agent-executable inputs, conditions, outputs, and open choices). Link cross-cutting guarantees rather than duplicating them.
+Complete the [writing-guidance rewrite check](../../shared/principles.md#writing-skills) before freezing durable prose. When [default front matter](../../shared/artifacts.md#default-front-matter) or Mermaid diagrams apply, run [check_artifact.py](../../shared/check_artifact.py) (`--cross-check` for bundles) and [check_mermaid.py](../../shared/check_mermaid.py) together in one combined shell command so mechanical defects are cleared before Step 2 challenge, then finish [independent challenge](../../shared/independent-review.md) including its six mandatory probes (report honestly if unavailable). Verify [model coverage checks](references/models.md#authority-and-proof), [consistency comparison](../../shared/principles.md#compare-related-representations) across views, sibling ADRs, and governing sources, and both comprehension perspectives (human problem/responsibility clarity and agent-executable inputs, conditions, outputs, and open choices). Link cross-cutting guarantees rather than duplicating them.
 
 ### Review or validate
 

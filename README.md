@@ -141,8 +141,8 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
 when useful; statecharts do not require `pstack` or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
-(Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, and
-`--acyclic`.
+(Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, ERDs, class diagrams,
+opaque/placeholder workflow labels, and `--acyclic`.
 When the optional CLI you install on `PATH` is available, namely [`elinvar`](https://github.com/rustborg/elinvar)
 (Alloy 6 relational and SQL schema model finder), either skill may run bounded relational or SQL schema
 checks per [relational model checks](shared/diagramming.md#relational-model-checks).
@@ -187,10 +187,11 @@ Use the shared [principles](shared/principles.md), [artifact conventions](shared
 [writing guidance](shared/writing.md) to understand the expected distinctions. Follow repository
 conventions where they already govern the work. You can also run
 [shared/check_artifact.py](shared/check_artifact.py) (Python 3.11+ and PyYAML) as an
-optional mechanical check for default Preflight front matter, ADR headings, and requirement IDs,
+optional mechanical check for default Preflight front matter, ADR headings and body purity/atomicity,
+requirement IDs, unlinked prose shorthand, unapproved placeholder labels, and typed decision tables,
 and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs, supersession
-symmetry and cycles, stale references, requirement coverage, and repository grounding. Mechanical
-validity never establishes semantic correctness.
+symmetry and cycles, stale references, requirement coverage, cross-doc approved terms, and repository
+grounding. Mechanical validity never establishes semantic correctness.
 
 ## Check consistency across representations
 

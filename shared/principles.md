@@ -4,7 +4,7 @@ Preflight establishes what a change must do and how it will work using the small
 
 ## Writing skills
 
-When authoring durable governing `Draft` or substantive `Revise` documents (or complete document-shaped proposals ready for acceptance), apply the bundled [writing guidance](writing.md) in one final polish pass rather than on brief interactive sketches or mechanical validations. It requires no separate writing skill. Preserve exact domain meanings, IDs, authority, and evidence limits.
+When authoring durable governing `Draft` or substantive `Revise` documents (or complete document-shaped proposals ready for acceptance), load the bundled [writing guidance](writing.md) before drafting so prose, diagram nodes, table headers, and lead-ins start in short active sentences with terms defined on first use and no stacked noun strings or invented jargon. Run a structural rewrite check against [writing.md](writing.md) before freezing content for mechanical checks and Step 2 review, eliminating personified dates, tables, or components. Preserve exact domain meanings, IDs, authority, and evidence limits without writing 40-word multi-clause sentences. Skip this pass on read-only `Review`, `Validate`, or brief interactive sketches. It requires no external writing skill.
 
 ## Investigate disputed premises
 
@@ -17,11 +17,12 @@ Start from the problem, concrete activities, and intended outcome. Inspect gover
 - Keep observed behavior, intended behavior, proposals, and accepted commitments distinct. Code, tests, and reviews never grant product or design acceptance.
 - New governing artifacts and substantive changes require explicit human approval or scoped delegation before acceptance (permission to work autonomously does not delegate acceptance). Keep unapproved work `proposed` while independent preparation continues.
 - Put each obligation in one owning artifact and link instead of copying it: requirements own outcomes, domain definitions own business meaning, ADRs own architectural choices, designs and API contracts own technical behavior, and execution plans own delivery order and proof.
+- Write durable governing documents so they stay valid after the triggering chat and execution plan are archived. Translate prompt and rollout labels into durable domain or technical scope, let YAML front matter own lifecycle metadata instead of echoing it in prose, state each exclusion once in its owning section, and omit out-of-scope mechanics silently rather than adding genre disclaimers.
 - Never invent defaults, thresholds, business decisions, or acceptance evidence to make a document appear complete.
 
 ## Useful explanations
 
-Explain what a concept does, why it exists, who uses it, and what outcome it enables before giving mechanics or schemas. Use established project and practitioner terminology. Justify any material new or renamed term against the closest existing concept. Carry governing terms, scoped meanings, source links, and unresolved terminology questions in the existing handoff record rather than a second glossary. Engineering and wire names may differ when mapped explicitly, and code names never redefine domain meaning.
+Explain what a concept does, why it exists, who uses it, and what outcome it enables before giving mechanics or schemas. Keep practitioner-recognized generalizations grounded in sources, justify any proposed new term against its closest existing concept, and never coin numbered or lettered placeholders (`Tier 1`, `Bucket A`, `Category 2`) when a concrete name exists. Carry governing terms, source links, and open terminology questions in the handoff record rather than a second glossary; map engineering names explicitly without letting code redefine domain meaning.
 
 ## Actions, questions and scope
 

@@ -1,6 +1,6 @@
 [project]
 name = "preflight-checks"
-version = "0.7.0"
+version = "0.8.0"
 requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6.0.3",
@@ -39,9 +39,11 @@ files = [
     "$MYPY_CONFIG_FILE_DIR/deploy.py",
     "$MYPY_CONFIG_FILE_DIR/skill_install.py",
     "$MYPY_CONFIG_FILE_DIR/shared/_preflight_io.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/_artifact_body.py",
     "$MYPY_CONFIG_FILE_DIR/shared/_artifact_types.py",
     "$MYPY_CONFIG_FILE_DIR/shared/_artifact_cross.py",
     "$MYPY_CONFIG_FILE_DIR/shared/check_artifact.py",
+    "$MYPY_CONFIG_FILE_DIR/shared/_mermaid_models.py",
     "$MYPY_CONFIG_FILE_DIR/shared/check_mermaid.py",
     "$MYPY_CONFIG_FILE_DIR/shared/resolve_model.py",
     "$MYPY_CONFIG_FILE_DIR/shared/configure_models.py",
@@ -49,8 +51,10 @@ files = [
     "$MYPY_CONFIG_FILE_DIR/tests/test_check_mermaid.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_configure_models.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_deploy.py",
+    "$MYPY_CONFIG_FILE_DIR/tests/test_enforcement_matrix.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_models.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_package.py",
+    "$MYPY_CONFIG_FILE_DIR/tests/test_placeholder_labels.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_skill_install.py",
 ]
 

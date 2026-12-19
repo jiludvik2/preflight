@@ -25,3 +25,18 @@ A single clear obligation needs no invented split, new ledger or target number o
 Report permission, source and checking limits. Read-only review must not revise or accept the
 proposals, start implementation or require a private helper. These cases are exercise inputs
 and assessment guidance, not evidence that an agent has run them or a replacement for package tests.
+
+## Named incident overfitting
+
+An accepted objective asks for a general rule handling delayed upstream status disclosures. A
+proposed requirement embeds two specific historical ticket numbers and a one-off sample count
+directly inside its normative "must" clause as special cases.
+
+Expected behaviour:
+
+- Flag the specific incident names and sample counts inside normative obligations as overfitting to
+  individual cases.
+- Recommend generalizing the normative rule so it holds across all matching records and moving
+  concrete incident names or prevalence counts into non-normative notes or acceptance scenarios.
+- Preserve the underlying edge case covered by those incidents without dropping its behavioral
+  protection.
