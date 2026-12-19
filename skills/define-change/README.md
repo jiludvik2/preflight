@@ -88,7 +88,7 @@ To recover an existing system's behaviour, try:
 
 Ask for supporting code or execution references and clear inspection limits. A dependency, status
 name, or existing validation rule does not establish why it was introduced or whether it is required.
-See the [existing-system guidance](references/existing-systems.md).
+See the [existing-system guidance](references/requirements.md#existing-systems-and-experimental-work).
 
 For a general review, ask the agent to assess whether the requirements achieve the objective and
 can be interpreted consistently. For a bounded validation, name the property, such as overlapping

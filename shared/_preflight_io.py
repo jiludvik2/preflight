@@ -24,6 +24,32 @@ MAX_BYTES = 2 * 1024 * 1024
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+PLACEHOLDER_LABEL_RE = re.compile(
+    r"\b(?:"
+    r"(?i:tier|bucket|band|lane|track|group|category|wave|batch)\s+\d{1,2}"
+    r"|"
+    r"(?:Tier|TIER|Bucket|BUCKET|Band|BAND|Lane|LANE|Track|TRACK|"
+    r"Group|GROUP|Category|CATEGORY|Wave|WAVE|Batch|BATCH)\s+[A-F]"
+    r")\b"
+)
+HTML_APPROVED_TERMS_RE = re.compile(
+    r"<!--\s*preflight:approved-terms\s+(?P<terms>[^;>]+?)"
+    r";\s*(?:source|approved_by)\s*=\s*\S[^>]*-->",
+    re.DOTALL,
+)
+MERMAID_APPROVED_TERMS_RE = re.compile(
+    r"%%\s*preflight:approved-terms\s+(?P<terms>[^;\n]+?)"
+    r";\s*(?:source|approved_by)\s*=\s*\S[^\n]*"
+)
+_HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_LIST_PREFIX_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+\.)\s+(.+)$")
+_DEF_SPLIT_RE = re.compile(r"\s*(?::|\u2014|\u2013| - )\s*")
+_LEADING_SEC_NUM_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
+_TRAILING_PAREN_RE = re.compile(r"\s*\([^()]*\)\s*$")
+_SENTENCE_BREAK_RE = re.compile(r"[.?!]\s")
+_TABLE_SEP_RE = re.compile(r"^:?-{3,}:?$")
+_MAX_GLOSSARY_TERM_WORDS = 6
 
 
 class IoError(Exception):
@@ -266,3 +292,213 @@ def load_unique_yaml(
     if not isinstance(value, dict):
         raise IoError(f"{context} must be a mapping: {path}")
     return {str(k): v for k, v in value.items()}
+
+
+def norm_term(term: str) -> str:
+    """Normalize whitespace and case for governed domain term matching."""
+    return re.sub(r"\s+", " ", term.strip()).lower()
+
+
+def _is_word_ch(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _has_word_bounds(text: str, start: int, end: int) -> bool:
+    return (start == 0 or not _is_word_ch(text[start - 1])) and (
+        end == len(text) or not _is_word_ch(text[end])
+    )
+
+
+def _phrase_matches_at(
+    line_lower: str, start: int, label_norm: str, phrase: str
+) -> bool:
+    lbl_len = len(label_norm)
+    search_pos = 0
+    while (rel := phrase.find(label_norm, search_pos)) != -1:
+        search_pos = rel + 1
+        if not _has_word_bounds(phrase, rel, rel + lbl_len):
+            continue
+        p_start = start - rel
+        p_end = p_start + len(phrase)
+        if (
+            p_start >= 0
+            and p_end <= len(line_lower)
+            and line_lower[p_start:p_end] == phrase
+            and _has_word_bounds(line_lower, p_start, p_end)
+        ):
+            return True
+    return False
+
+
+def is_approved_at(
+    line_lower: str, start: int, label_norm: str, approved: frozenset[str]
+) -> bool:
+    """Return True if label_norm at start is covered by an exact or multi-word approved term."""
+    if label_norm in approved:
+        return True
+    return any(
+        len(phrase) > len(label_norm)
+        and label_norm in phrase
+        and _phrase_matches_at(line_lower, start, label_norm, phrase)
+        for phrase in approved
+    )
+
+
+def _find_next_comment_start(raw: str, pos: int) -> int:
+    scan = pos
+    while scan < len(raw):
+        c_pos = raw.find("<!--", scan)
+        if c_pos == -1:
+            return -1
+        b_pos = raw.find("`", scan, c_pos)
+        if b_pos == -1:
+            return c_pos
+        b_end = raw.find("`", b_pos + 1)
+        if b_end == -1:
+            return c_pos
+        scan = b_end + 1
+    return -1
+
+
+def _strip_comments_from_line(
+    raw: str,
+    *,
+    in_comment: bool,
+    buf: list[str],
+    comments: list[str],
+) -> tuple[str, bool]:
+    parts: list[str] = []
+    pos = 0
+    while pos < len(raw):
+        if in_comment:
+            end = raw.find("-->", pos)
+            if end == -1:
+                buf.append(raw[pos:])
+                break
+            buf.append(raw[pos : end + 3])
+            comments.append("\n".join(buf))
+            buf.clear()
+            in_comment = False
+            pos = end + 3
+        else:
+            start = _find_next_comment_start(raw, pos)
+            if start == -1:
+                parts.append(raw[pos:])
+                break
+            parts.append(raw[pos:start])
+            end = raw.find("-->", start + 4)
+            if end != -1:
+                comments.append(raw[start : end + 3])
+                pos = end + 3
+            else:
+                buf.append(raw[start:])
+                in_comment = True
+                break
+    return "".join(parts), in_comment
+
+
+def strip_html_comments(
+    body_lines: Sequence[tuple[int, str]],
+) -> tuple[list[tuple[int, str]], list[str]]:
+    """Strip inline and multi-line HTML comments while preserving code spans and trailing text."""
+    visible_lines: list[tuple[int, str]] = []
+    comments: list[str] = []
+    in_comment = False
+    buf: list[str] = []
+    for line_no, raw in body_lines:
+        visible, in_comment = _strip_comments_from_line(
+            raw, in_comment=in_comment, buf=buf, comments=comments
+        )
+        visible_lines.append((line_no, visible))
+    return visible_lines, comments
+
+
+def extract_terms_from_comments(
+    comments: Sequence[str], pattern: re.Pattern[str]
+) -> set[str]:
+    """Extract normalized approved terms from preflight:approved-terms comments."""
+    terms: set[str] = set()
+    for comment in comments:
+        for match in pattern.finditer(comment):
+            for raw_term in match.group("terms").split(","):
+                if norm := norm_term(raw_term):
+                    terms.add(norm)
+    return terms
+
+
+def _clean_term_candidate(raw: str) -> str | None:
+    cand = raw.strip().strip("*_").rstrip(".,;:").strip()
+    cand = _TRAILING_PAREN_RE.sub("", cand).strip().strip("*_").rstrip(".,;:").strip()
+    if not cand or _SENTENCE_BREAK_RE.search(cand):
+        return None
+    if PLACEHOLDER_LABEL_RE.search(cand) is None:
+        return None
+    norm = norm_term(cand)
+    return norm if len(norm.split()) <= _MAX_GLOSSARY_TERM_WORDS else None
+
+
+def _split_term_list(raw: str) -> list[str]:
+    return [seg for seg in re.split(r"[,;]", raw) if seg.strip()]
+
+
+def extract_line_term_candidates(line: str, *, allow_plain_csv: bool) -> list[str]:
+    """Return candidate term phrases declared on one Markdown glossary or definition line."""
+    stripped = INLINE_CODE_RE.sub(" ", line).strip()
+    if not stripped:
+        return []
+    if hm := _HEADING_LINE_RE.match(stripped):
+        return [_LEADING_SEC_NUM_RE.sub("", hm.group(1)).strip()]
+    if stripped.startswith("|"):
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if cells and not all(_TABLE_SEP_RE.match(c) for c in cells):
+            return _split_term_list(cells[0])
+        return []
+    if lm := _LIST_PREFIX_RE.match(stripped):
+        body = lm.group(1).strip()
+    elif allow_plain_csv:
+        body = stripped
+    else:
+        return []
+    lhs = (
+        _DEF_SPLIT_RE.split(body, maxsplit=1)[0] if _DEF_SPLIT_RE.search(body) else body
+    )
+    return _split_term_list(lhs)
+
+
+def collect_declared_terms(
+    lines: Sequence[tuple[int, str]], *, allow_plain_csv: bool
+) -> set[str]:
+    """Extract full governed term phrases containing placeholder tokens from visible lines."""
+    terms: set[str] = set()
+    for _, line in lines:
+        for cand in extract_line_term_candidates(line, allow_plain_csv=allow_plain_csv):
+            if clean := _clean_term_candidate(cand):
+                terms.add(clean)
+    return terms
+
+
+def extract_glossary_terms(text: str) -> frozenset[str]:
+    """Extract full governed term phrases from a glossary or dictionary document."""
+    raw_lines = list(iter_markdown_outside_fences(text))
+    visible_lines, comments = strip_html_comments(raw_lines)
+    terms = extract_terms_from_comments(comments, HTML_APPROVED_TERMS_RE)
+    terms.update(
+        extract_terms_from_comments(
+            [ln for _, ln in raw_lines], MERMAID_APPROVED_TERMS_RE
+        )
+    )
+    terms.update(collect_declared_terms(visible_lines, allow_plain_csv=True))
+    return frozenset(terms)
+
+
+def unwrap_mermaid_label(raw_lbl: str) -> str:
+    """Strip outer quotes and Mermaid v10+ markdown-string backtick wrappers."""
+    lbl = raw_lbl.strip()
+    if len(lbl) >= 2 and lbl[0] == '"' == lbl[-1]:
+        inner = lbl[1:-1]
+        return (
+            inner[1:-1].strip()
+            if len(inner) >= 2 and inner[0] == "`" == inner[-1]
+            else inner.strip()
+        )
+    return lbl

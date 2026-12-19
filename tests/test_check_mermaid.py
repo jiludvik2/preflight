@@ -439,8 +439,8 @@ flowchart LR
                 "skipped_diagram_type",
                 "skipped_diagram_type",
                 "skipped_diagram_type",
-                "skipped_diagram_type",
-                "skipped_diagram_type",
+                "checked",
+                "checked",
                 "checked",
             ],
             statuses,
@@ -606,7 +606,7 @@ flowchart TD
     def test_standalone_copy_executes_without_repo_imports(self) -> None:
         standalone_dir = self.root / "isolated"
         standalone_dir.mkdir(parents=True)
-        for name in ("check_mermaid.py", "_preflight_io.py"):
+        for name in ("check_mermaid.py", "_preflight_io.py", "_mermaid_models.py"):
             (standalone_dir / name).write_text(
                 (SCRIPT.parent / name).read_text(encoding="utf-8"),
                 encoding="utf-8",
@@ -619,6 +619,305 @@ flowchart TD
         res = self.run_cli("--json", doc, script=standalone)
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertIs(json.loads(res.stdout)["ok"], True)
+
+    def test_opaque_id_in_workflow_and_rfc_exemption(self) -> None:
+        bad = self.write(
+            "opaque.md",
+            """
+```mermaid
+flowchart TD
+  Start([Start]) --> D1{Meets ADR-0056?}
+  D1 -->|ADR-0056| S1[Apply DESIGN-019]
+  D1 -->|no| Fail[Stop]
+  S1 --> Done[Done]
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Open
+  Open --> Closed : submit [ADR-0044]
+  Closed --> [*]
+```
+""",
+        )
+        res_bad = self.run_cli("--json", bad)
+        self.assertEqual(1, res_bad.returncode)
+        codes = [f["code"] for f in json.loads(res_bad.stdout)["findings"]]
+        self.assertEqual(4, codes.count("opaque_id_in_workflow"))
+
+        res_flag = self.run_cli("--json", "--allow-traceability-ids", bad)
+        self.assertEqual(0, res_flag.returncode, res_flag.stdout)
+
+        marked = self.write(
+            "trace_marked.md",
+            """
+```mermaid
+flowchart TD
+  %% preflight:traceability-diagram
+  Start([Start]) --> D1{Meets ADR-0056?}
+  D1 -->|yes| Done[Done]
+  D1 -->|no| Fail[Stop]
+```
+""",
+        )
+        self.assertEqual(0, self.run_cli("--json", marked).returncode)
+
+        good = self.write(
+            "clear.md",
+            """
+```mermaid
+flowchart TD
+  Start([Start]) --> D1{Register coverage complete?}
+  D1 -->|yes| S1["Canonicalize JSON (RFC-8785)"]
+  D1 -->|no| S2["Verify SHA-256 (ADR-0060)"]
+  S1 --> S3["EcbDailyFxExecutor (ADR-0058)"]
+  S2 --> S4["Fetch ECB FX rates (ADR-0058)"]
+  S3 --> Done[Done]
+  S4 --> Done
+```
+""",
+        )
+        res_good = self.run_cli("--json", good)
+        self.assertEqual(0, res_good.returncode, res_good.stdout)
+
+    def test_erd_and_class_diagram_structural_lints(self) -> None:
+        bad = self.write(
+            "bad_models.md",
+            """
+```mermaid
+erDiagram
+  REGULATORY_FILING }o--o{ ISSUER
+  TAKEOVER_OFFEROR_LINK ||--o{ ISSUER
+  REGULATORY_FILING["Regulatory Filing"] {
+    list~string~ tags
+    string filing_id PK
+    int filing_id
+  }
+  REGULATORY_FILING {
+    string[] extra
+  }
+```
+
+```mermaid
+classDiagram
+  class OrderItemMapping {
+    +string order_id
+    +int order_id
+    +getTotal() int
+  }
+  class OrderItemMapping {
+    +string extra
+  }
+  class Order
+  OrderItemMapping --> Order
+```
+""",
+        )
+        res_bad = self.run_cli("--json", bad)
+        self.assertEqual(1, res_bad.returncode)
+        findings = json.loads(res_bad.stdout)["findings"]
+        codes = [f["code"] for f in findings]
+        self.assertEqual(1, codes.count("erd_many_to_many"), findings)
+        self.assertEqual(2, codes.count("entity_wrapper_name"), findings)
+        self.assertEqual(2, codes.count("erd_unlabeled_relationship"), findings)
+        self.assertEqual(2, codes.count("erd_type_conflict"), findings)
+        self.assertEqual(2, codes.count("erd_duplicate_entity"), findings)
+        self.assertEqual(1, codes.count("class_unlabeled_association"), findings)
+
+        good = self.write(
+            "good_models.md",
+            """
+```mermaid
+erDiagram
+  CONVERSION_ATTRIBUTION }o--o{ SEAT_MAP : maps_click_to
+  NETWORK_BRIDGE ||--o{ SEAT_MAP : routes_for
+```
+
+```mermaid
+erDiagram
+  %% preflight:allow-entity-name
+  REGULATORY_FILING ||--o{ ISSUER_FILING : applies_to
+  ISSUER ||--o{ ISSUER_FILING : attributed_in
+  CONVERSION_ATTRIBUTION ||--o{ CUSTOM_LINK : references
+  REGULATORY_FILING["Regulatory Filing"] {
+    string filing_id PK
+    list~string~ tags
+  }
+  ISSUER_FILING {
+    string filing_id PK,FK
+    string issuer_id PK,FK
+  }
+```
+
+```mermaid
+classDiagram
+  class Filing
+  class RegulatoryFiling
+  Filing <|-- RegulatoryFiling
+  RegulatoryFiling *-- Filing
+```
+""",
+        )
+        res_good = self.run_cli("--json", good)
+        self.assertEqual(0, res_good.returncode, res_good.stdout)
+
+        res_norm = self.run_cli("--json", "--normalized-erd", good)
+        self.assertEqual(1, res_norm.returncode)
+        norm_codes = [f["code"] for f in json.loads(res_norm.stdout)["findings"]]
+        self.assertEqual(["erd_many_to_many"], norm_codes)
+
+    def test_placeholder_labels_in_mermaid_workflows_and_approved_terms(self) -> None:
+        bad = self.write(
+            "bad_placeholders.md",
+            """
+```mermaid
+flowchart TD
+  Start([Start]) --> A["Split into Bucket A and Bucket B"]
+  A -->|"Category 2"| Done["Publish Tier 1 output"]
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Open
+  Open --> Closed : escalate Tier 2
+  Closed --> [*]
+```
+""",
+        )
+        res_bad = self.run_cli("--json", bad)
+        self.assertEqual(1, res_bad.returncode)
+        findings = json.loads(res_bad.stdout)["findings"]
+        codes = [f["code"] for f in findings]
+        self.assertEqual(5, codes.count("unapproved_placeholder_label"), findings)
+
+        approved = self.write(
+            "approved_placeholders.md",
+            """
+```mermaid
+flowchart TD
+  %% preflight:approved-terms Tier 1 capital, Category A; source=Basel-III
+  Start([Start]) --> A["Measure Tier 1 capital under Category A"]
+  A --> B["Write `bucket_a` column"]
+  B --> Done[Done]
+```
+""",
+        )
+        res_app = self.run_cli("--json", approved)
+        self.assertEqual(0, res_app.returncode, res_app.stdout)
+
+        glossary = self.write(
+            "glossary.md",
+            "# Glossary\n\nTier 1, Tier 2, Bucket A, Bucket B, Category 2.\n",
+        )
+        res_glos = self.run_cli("--json", "--glossary", str(glossary), bad)
+        self.assertEqual(0, res_glos.returncode, res_glos.stdout)
+
+        # Multi-word glossary must NOT approve bare Tier 1 receipts
+        multi_glos = self.write(
+            "multi_glossary.md",
+            "# Glossary\n\n- Tier 1 capital: core regulatory capital.\n",
+        )
+        bare_mermaid = self.write(
+            "bare_tier.md",
+            """
+```mermaid
+flowchart TD
+  Start([Start]) --> A["Route Tier 1 receipts"]
+  A --> Done["Publish Tier 1 capital"]
+```
+""",
+        )
+        res_bare = self.run_cli("--json", "--glossary", str(multi_glos), bare_mermaid)
+        self.assertEqual(1, res_bare.returncode)
+        bare_findings = json.loads(res_bare.stdout)["findings"]
+        self.assertEqual(1, len(bare_findings), bare_findings)
+        self.assertEqual("A", bare_findings[0]["witness"]["node"])
+
+        # Markdown-string labels, subgraph titles, state aliases/descriptions, and Tier 0
+        extended_bad = self.write(
+            "extended_placeholders.md",
+            """
+```mermaid
+flowchart TD
+  subgraph S1["Wave 1 Bucket B"]
+    Start([Start]) --> A["`Route to Bucket A and `bucket_a` for Tier 0`"]
+    A -->|"`Category 2`"| Done[Done]
+  end
+```
+
+```mermaid
+stateDiagram-v2
+  state "Tier 1 Review" as Review
+  Review : Waiting for Bucket A
+  [*] --> Review
+  Review --> [*]
+```
+""",
+        )
+        res_ext = self.run_cli("--json", extended_bad)
+        self.assertEqual(1, res_ext.returncode)
+        ext_findings = json.loads(res_ext.stdout)["findings"]
+        ext_placeholders = [f["witness"]["placeholder"] for f in ext_findings]
+        self.assertEqual(
+            [
+                "Wave 1",
+                "Bucket B",
+                "Bucket A",
+                "Tier 0",
+                "Category 2",
+                "Tier 1",
+                "Bucket A",
+            ],
+            ext_placeholders,
+            ext_findings,
+        )
+
+        # Pre-header approved-terms comment and prefix-qualified terms
+        pre_header = self.write(
+            "pre_header_approved.md",
+            """
+```mermaid
+%% preflight:approved-terms Common Equity Tier 1, Additional Tier 1; source=Basel-III
+flowchart TD
+  Start([Start]) --> A["Compute Common Equity Tier 1 and Additional Tier 1"]
+  A --> Done[Done]
+```
+""",
+        )
+        res_pre = self.run_cli("--json", pre_header)
+        self.assertEqual(0, res_pre.returncode, res_pre.stdout)
+
+        # Repeated --glossary flags and error paths (missing, symlink, non-UTF8 -> exit 2)
+        glos_a = self.write("glos_a.md", "- Common Equity Tier 1: core capital.\n")
+        glos_b = self.write("glos_b.md", "- Additional Tier 1: hybrid capital.\n")
+        no_comment = self.write(
+            "no_comment_prefix.md",
+            """
+```mermaid
+flowchart TD
+  Start([Start]) --> A["Compute Common Equity Tier 1 and Additional Tier 1"]
+  A --> Done[Done]
+```
+""",
+        )
+        res_rep = self.run_cli(
+            "--json",
+            "--glossary",
+            str(glos_a),
+            "--glossary",
+            str(glos_b),
+            no_comment,
+        )
+        self.assertEqual(0, res_rep.returncode, res_rep.stdout)
+
+        missing_g = self.root / "missing_glossary.md"
+        symlink_g = self.root / "symlink_glossary.md"
+        symlink_g.symlink_to(glos_a)
+        bad_utf8_g = self.root / "bad_utf8_glossary.md"
+        bad_utf8_g.write_bytes(b"\xff\xfe\x00")
+        for bad_g in (missing_g, symlink_g, bad_utf8_g):
+            res_err = self.run_cli("--glossary", str(bad_g), pre_header)
+            self.assertEqual(2, res_err.returncode, f"{bad_g}: {res_err.stderr}")
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ _SHARED_DIR = Path(__file__).resolve().parent
 if str(_SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(_SHARED_DIR))
 
+import _artifact_body as _ab  # noqa: E402
 import _artifact_types as _at  # noqa: E402
 from _artifact_cross import (  # noqa: E402
     _validate_contract_path as _validate_contract_path,
@@ -36,7 +37,10 @@ from _artifact_types import (  # noqa: E402
     parse_frontmatter,
     read_regular_text,
 )
-from _preflight_io import iter_markdown_outside_fences  # noqa: E402
+from _preflight_io import (  # noqa: E402
+    extract_glossary_terms,
+    iter_markdown_outside_fences,
+)
 
 _COMMON = frozenset({"type", "status"})
 _SUPERSEDED_OPT = frozenset({"superseded_by", "supersession_reason"})
@@ -425,66 +429,169 @@ def _extract_cross_doc(
     )
 
 
+@dataclass(frozen=True)
+class _AnalyzeOpts:
+    allow_extra_keys: bool = False
+    include_cross_doc: bool = False
+    allow_untyped_markdown: bool = False
+    strict_historical: bool = False
+    approved_terms: frozenset[str] = frozenset()
+    defer_placeholder_check: bool = False
+
+
+@dataclass(frozen=True)
+class _BodyContext:
+    path: str
+    doc_type: str | None
+    doc_id: str | None
+    status: str | None
+    strict_historical: bool
+    approved_terms: frozenset[str] = frozenset()
+    defer_placeholder_check: bool = False
+
+
+def _run_body_checks(
+    body_lines: Sequence[tuple[int, str]],
+    ctx: _BodyContext,
+) -> tuple[dict[str, int], list[Finding]]:
+    findings: list[Finding] = []
+    defined_reqs: dict[str, int] = {}
+    if ctx.doc_type == "adr":
+        findings.extend(_check_adr_headings(body_lines, ctx.path))
+        findings.extend(
+            _ab.check_adr_body(
+                body_lines,
+                ctx.path,
+                doc_id=ctx.doc_id,
+                status=ctx.status,
+                strict_historical=ctx.strict_historical,
+            )
+        )
+    elif ctx.doc_type == "requirements":
+        defined_reqs, req_findings = _scan_reqs(body_lines, ctx.path)
+        findings.extend(req_findings)
+        findings.extend(_ab.check_prose_shorthand(body_lines, ctx.path))
+    elif ctx.doc_type == "design":
+        findings.extend(_ab.check_prose_shorthand(body_lines, ctx.path))
+    if not ctx.defer_placeholder_check:
+        findings.extend(
+            _ab.check_unapproved_placeholder_labels(
+                body_lines,
+                ctx.path,
+                status=ctx.status,
+                strict_historical=ctx.strict_historical,
+                approved_terms=ctx.approved_terms,
+            )
+        )
+    findings.extend(_ab.check_decision_tables(body_lines, ctx.path))
+    return defined_reqs, findings
+
+
 def _analyze_text(
     text: str,
     path: str | Path = "<string>",
     *,
-    allow_extra_keys: bool = False,
-    include_cross_doc: bool = False,
+    opts: _AnalyzeOpts | None = None,
     resolved_path: Path | None = None,
 ) -> tuple[FileReport, CrossArtifactDoc | None]:
+    cfg = opts or _AnalyzeOpts()
     path_str = str(path)
+    if cfg.allow_untyped_markdown and text.split("\n", 1)[0].rstrip("\r") != "---":
+        body_lines = list(iter_markdown_outside_fences(text))
+        findings = _ab.check_decision_tables(body_lines, path_str)
+        return FileReport(path_str, None, None, tuple(findings)), None
     fm = parse_frontmatter(text, path_str)
     if not fm.ok:
         return FileReport(path_str, None, None, fm.findings), None
     v = _Validator(path_str, fm)
-    doc_type, status = v.validate(allow_extra_keys=allow_extra_keys)
+    doc_type, status = v.validate(allow_extra_keys=cfg.allow_extra_keys)
     findings = [*fm.findings, *v.findings]
-    body_lines: list[tuple[int, str]] = []
-    defined_reqs: dict[str, int] = {}
-    if include_cross_doc or doc_type in ("adr", "requirements"):
-        offset = fm.body_start_line - 1
-        body_lines = [
-            (r + offset, ln) for r, ln in iter_markdown_outside_fences(fm.body_text)
-        ]
-        if doc_type == "adr":
-            findings.extend(_check_adr_headings(body_lines, path_str))
-        elif doc_type == "requirements":
-            defined_reqs, req_findings = _scan_reqs(body_lines, path_str)
-            findings.extend(req_findings)
+    offset = fm.body_start_line - 1
+    body_lines = [
+        (r + offset, ln) for r, ln in iter_markdown_outside_fences(fm.body_text)
+    ]
+    id_field = fm.fields.get("id")
+    doc_id = id_field.scalar.value if id_field and id_field.scalar else None
+    ctx = _BodyContext(
+        path_str,
+        doc_type,
+        doc_id,
+        status,
+        cfg.strict_historical,
+        cfg.approved_terms,
+        cfg.defer_placeholder_check,
+    )
+    defined_reqs, body_findings = _run_body_checks(body_lines, ctx)
+    findings.extend(body_findings)
     report = FileReport(path_str, doc_type, status, tuple(findings))
     cross = (
         _extract_cross_doc(report, fm.fields, defined_reqs, body_lines, resolved_path)
-        if include_cross_doc
+        if cfg.include_cross_doc
         else None
     )
     return report, cross
 
 
 def check_text(
-    text: str, path: str | Path = "<string>", *, allow_extra_keys: bool = False
+    text: str,
+    path: str | Path = "<string>",
+    *,
+    allow_extra_keys: bool = False,
+    allow_untyped_markdown: bool = False,
+    strict_historical: bool = False,
 ) -> FileReport:
     """Validate Preflight artifact Markdown content and return a FileReport."""
-    return _analyze_text(text, path=path, allow_extra_keys=allow_extra_keys)[0]
-
-
-def check_file(path: Path, *, allow_extra_keys: bool = False) -> FileReport:
-    """Read and validate one regular UTF-8 artifact file."""
-    return check_text(
-        read_regular_text(path), path=str(path), allow_extra_keys=allow_extra_keys
+    opts = _AnalyzeOpts(
+        allow_extra_keys=allow_extra_keys,
+        allow_untyped_markdown=allow_untyped_markdown,
+        strict_historical=strict_historical,
     )
+    return _analyze_text(text, path=path, opts=opts)[0]
+
+
+def check_file(
+    path: Path,
+    *,
+    allow_extra_keys: bool = False,
+    allow_untyped_markdown: bool = False,
+    strict_historical: bool = False,
+    approved_terms: frozenset[str] = frozenset(),
+) -> FileReport:
+    """Read and validate one regular UTF-8 artifact file."""
+    opts = _AnalyzeOpts(
+        allow_extra_keys=allow_extra_keys,
+        allow_untyped_markdown=allow_untyped_markdown,
+        strict_historical=strict_historical,
+        approved_terms=approved_terms,
+    )
+    return _analyze_text(read_regular_text(path), path=str(path), opts=opts)[0]
+
+
+def _load_glossary_terms(paths: Sequence[Path]) -> frozenset[str]:
+    terms: set[str] = set()
+    for path in paths:
+        terms.update(extract_glossary_terms(read_regular_text(path)))
+    return frozenset(terms)
 
 
 @dataclass
 class _ScanCollector:
-    allow_extra_keys: bool
+    opts: _AnalyzeOpts
     reports: list[FileReport] = field(default_factory=list)
     cross_docs: list[CrossArtifactDoc] = field(default_factory=list)
     seen: set[Path] = field(default_factory=set)
+    body_records: list[tuple[int, str | None, tuple[tuple[int, str], ...]]] = field(
+        default_factory=list
+    )
+    accepted_terms: set[str] = field(default_factory=set)
 
     def add(self, path: Path, *, skip_without_frontmatter: bool) -> None:
         text = read_regular_text(path)
-        if skip_without_frontmatter and text.split("\n", 1)[0].rstrip("\r") != "---":
+        if (
+            skip_without_frontmatter
+            and not self.opts.allow_untyped_markdown
+            and text.split("\n", 1)[0].rstrip("\r") != "---"
+        ):
             return
         if (resolved := path.resolve()) in self.seen:
             return
@@ -492,13 +599,40 @@ class _ScanCollector:
         report, cross = _analyze_text(
             text,
             str(path),
-            allow_extra_keys=self.allow_extra_keys,
-            include_cross_doc=True,
+            opts=self.opts,
             resolved_path=resolved,
         )
+        idx = len(self.reports)
         self.reports.append(report)
         if cross is not None:
             self.cross_docs.append(cross)
+            if self.opts.defer_placeholder_check and report.doc_type is not None:
+                self.body_records.append((idx, report.status, cross.body_lines))
+                if report.status == "accepted":
+                    self.accepted_terms.update(
+                        _ab.extract_accepted_doc_terms(cross.body_lines)
+                    )
+
+    def finalize_deferred_placeholders(self) -> None:
+        if not self.opts.defer_placeholder_check:
+            return
+        merged = self.opts.approved_terms | frozenset(self.accepted_terms)
+        for idx, status, body_lines in self.body_records:
+            rep = self.reports[idx]
+            extra = _ab.check_unapproved_placeholder_labels(
+                body_lines,
+                rep.path,
+                status=status,
+                strict_historical=self.opts.strict_historical,
+                approved_terms=merged,
+            )
+            if extra:
+                self.reports[idx] = FileReport(
+                    rep.path,
+                    rep.doc_type,
+                    rep.status,
+                    (*rep.findings, *extra),
+                )
 
     def walk_dir(self, root_dir: Path) -> None:
         for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=False):
@@ -509,9 +643,9 @@ class _ScanCollector:
 
 
 def _collect_cross_check_inputs(
-    paths: Sequence[Path], *, allow_extra_keys: bool
+    paths: Sequence[Path], *, opts: _AnalyzeOpts
 ) -> tuple[list[FileReport], list[CrossArtifactDoc]]:
-    collector = _ScanCollector(allow_extra_keys=allow_extra_keys)
+    collector = _ScanCollector(opts=opts)
     for path in paths:
         try:
             st = os.lstat(path)
@@ -523,6 +657,7 @@ def _collect_cross_check_inputs(
             collector.walk_dir(path)
         else:
             collector.add(path, skip_without_frontmatter=False)
+    collector.finalize_deferred_placeholders()
     return collector.reports, collector.cross_docs
 
 
@@ -581,9 +716,26 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-extra-keys", action="store_true", help="allow unknown frontmatter keys"
     )
     parser.add_argument(
+        "--allow-untyped-markdown",
+        action="store_true",
+        help="run body lints on Markdown files without YAML frontmatter",
+    )
+    parser.add_argument(
+        "--strict-historical",
+        action="store_true",
+        help="enforce ADR body purity and placeholder-label lints on accepted and superseded docs as well",
+    )
+    parser.add_argument(
         "--cross-check",
         action="store_true",
         help="run cross-artifact and repo-grounding checks",
+    )
+    parser.add_argument(
+        "--glossary",
+        action="append",
+        type=Path,
+        default=[],
+        help="governing glossary or dictionary file supplying approved domain terms",
     )
     parser.add_argument(
         "--repo-root",
@@ -602,16 +754,29 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.repo_root is not None:
             _validate_repo_root(args.repo_root)
+        approved_terms = _load_glossary_terms(args.glossary)
         if args.cross_check:
-            reports, cross_docs = _collect_cross_check_inputs(
-                args.paths, allow_extra_keys=args.allow_extra_keys
+            opts = _AnalyzeOpts(
+                allow_extra_keys=args.allow_extra_keys,
+                include_cross_doc=True,
+                allow_untyped_markdown=args.allow_untyped_markdown,
+                strict_historical=args.strict_historical,
+                approved_terms=approved_terms,
+                defer_placeholder_check=True,
             )
+            reports, cross_docs = _collect_cross_check_inputs(args.paths, opts=opts)
             cross_findings: list[Finding] | None = check_cross_artifacts(
                 cross_docs, repo_root=args.repo_root
             )
         else:
             reports = [
-                check_file(p, allow_extra_keys=args.allow_extra_keys)
+                check_file(
+                    p,
+                    allow_extra_keys=args.allow_extra_keys,
+                    allow_untyped_markdown=args.allow_untyped_markdown,
+                    strict_historical=args.strict_historical,
+                    approved_terms=approved_terms,
+                )
                 for p in args.paths
             ]
             cross_findings = None
