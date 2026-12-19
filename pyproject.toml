@@ -51,6 +51,7 @@ files = [
     "$MYPY_CONFIG_FILE_DIR/tests/test_check_mermaid.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_configure_models.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_deploy.py",
+    "$MYPY_CONFIG_FILE_DIR/tests/test_durable_scope.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_enforcement_matrix.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_models.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_package.py",

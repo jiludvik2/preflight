@@ -188,7 +188,8 @@ Use the shared [principles](shared/principles.md), [artifact conventions](shared
 conventions where they already govern the work. You can also run
 [shared/check_artifact.py](shared/check_artifact.py) (Python 3.11+ and PyYAML) as an
 optional mechanical check for default Preflight front matter, ADR headings and body purity/atomicity,
-requirement IDs, unlinked prose shorthand, unapproved placeholder labels, and typed decision tables,
+requirement IDs, unlinked prose shorthand, one-off execution/migration headings, transient delivery
+IDs, unapproved placeholder labels, and typed decision tables,
 and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs, supersession
 symmetry and cycles, stale references, requirement coverage, cross-doc approved terms, and repository
 grounding. Mechanical validity never establishes semantic correctness.
