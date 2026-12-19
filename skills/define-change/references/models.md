@@ -29,7 +29,7 @@ Inspect covered behavior in the priority order below, raising the concern that d
 | Priority | Material requirements or domain content | Required explanatory coverage |
 | --- | --- | --- |
 | 1 | Concepts whose identity, meaning, relationships, or cardinalities affect rules | Conceptual domain model with definitions and relevant relationship constraints (never substitute DB tables). |
-| 2 | Permitted actions or event effects depend on lifecycle state | [Statechart](#state-transitions) in Mermaid `stateDiagram-v2` (or transition table when no diagram is selected) with events, guards, and effects per distinct lifecycle (a status word alone does not trigger one). |
+| 2 | Permitted actions or event effects depend on a permanent domain lifecycle state | [Statechart](#state-transitions) in Mermaid `stateDiagram-v2` (or transition table when no diagram is selected) with events, guards, and effects per distinct lifecycle (a status word alone does not trigger one, and one-off migration or rollout checklists belong in execution plans). |
 | 3 | Combinations of conditions determine permitted or required outcomes | Decision table with explicit inputs, outcomes, and hit policy (a simple isolated rule can use a boundary example). |
 | 4 | Scope, external responsibilities, information restrictions, or meanings differ across boundaries | System context for external boundary; context map for meaning boundaries and translations; responsibility matrix where role distinctions need it. |
 | 5 | Business paths, ordering, branches, or handoffs determine an outcome | Outcome-oriented business flowchart including alternative and unsuccessful paths. |

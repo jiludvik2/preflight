@@ -50,6 +50,7 @@ _AMEND_REQ = frozenset({"id", "design_id", "affected_scopes", *_REV_PAIR})
 _LIST_ONLY = frozenset({"contract_paths", "affected_scopes"})
 _STR_OR_LIST = frozenset({"supersedes", "superseded_by"})
 _POS_INTS = frozenset({"revision", "based_on_revision", "incorporated_revision"})
+_DURABLE_BODY_TYPES = _at.ALLOWED_TYPES - {"roadmap"}
 
 
 def _policy_for(
@@ -471,8 +472,20 @@ def _run_body_checks(
         defined_reqs, req_findings = _scan_reqs(body_lines, ctx.path)
         findings.extend(req_findings)
         findings.extend(_ab.check_prose_shorthand(body_lines, ctx.path))
-    elif ctx.doc_type == "design":
+    elif ctx.doc_type == "design" or (
+        ctx.doc_type == "design-amendment"
+        and (ctx.strict_historical or ctx.status == "proposed")
+    ):
         findings.extend(_ab.check_prose_shorthand(body_lines, ctx.path))
+    if ctx.doc_type in _DURABLE_BODY_TYPES:
+        findings.extend(
+            _ab.check_transient_execution_headings(
+                body_lines,
+                ctx.path,
+                status=ctx.status,
+                strict_historical=ctx.strict_historical,
+            )
+        )
     if not ctx.defer_placeholder_check:
         findings.extend(
             _ab.check_unapproved_placeholder_labels(
@@ -483,6 +496,16 @@ def _run_body_checks(
                 approved_terms=ctx.approved_terms,
             )
         )
+        if ctx.doc_type in _DURABLE_BODY_TYPES:
+            findings.extend(
+                _ab.check_transient_delivery_ids(
+                    body_lines,
+                    ctx.path,
+                    status=ctx.status,
+                    strict_historical=ctx.strict_historical,
+                    approved_terms=ctx.approved_terms,
+                )
+            )
     findings.extend(_ab.check_decision_tables(body_lines, ctx.path))
     return defined_reqs, findings
 
@@ -626,6 +649,16 @@ class _ScanCollector:
                 strict_historical=self.opts.strict_historical,
                 approved_terms=merged,
             )
+            if rep.doc_type in _DURABLE_BODY_TYPES:
+                extra.extend(
+                    _ab.check_transient_delivery_ids(
+                        body_lines,
+                        rep.path,
+                        status=status,
+                        strict_historical=self.opts.strict_historical,
+                        approved_terms=merged,
+                    )
+                )
             if extra:
                 self.reports[idx] = FileReport(
                     rep.path,
@@ -723,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--strict-historical",
         action="store_true",
-        help="enforce ADR body purity and placeholder-label lints on accepted and superseded docs as well",
+        help="enforce ADR body purity, placeholder-label, and durable-scope lints on accepted, incorporated, and superseded docs as well",
     )
     parser.add_argument(
         "--cross-check",

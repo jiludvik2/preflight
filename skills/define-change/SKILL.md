@@ -27,6 +27,8 @@ Inspect governing sources and their authority before treating current code as a 
 
 **Early-prototype exemption.** For an unproven capability lacking a working end-to-end baseline, do not block prototyping on durable requirements formalization. Start from a concise working hypothesis and anchored example cases, and formalize durable requirements only after empirical runs show what real data can decide. Otherwise settle uncertain intended behavior and domain meaning here before methods or metrics are chosen, reusing accepted meanings when they already settle the question.
 
+**Durable-contract admission.** Before creating a new durable requirements brief or domain model, confirm what lasting user-visible outcome or business meaning survives once the triggering change lands. Pure code refactoring, storage consolidation, legacy cleanup, or one-off migration checklists with no new durable product obligation belong in an execution plan rather than a permanent `REQUIREMENTS-NNN` brief.
+
 ### 2. Choose the smallest output and supporting guidance
 
 Use a requirements brief for intended behavior and acceptance examples, and a domain model for reusable business meaning and rules (use both only when both have distinct work; neither owns UI, components, DB schemas, or delivery plans). Read only the needed references:

@@ -42,7 +42,7 @@ When non-trivial cross-context translation, schema rollout, or state refinement 
 
 ## Independent model-coverage inspection
 
-Before judging supplied models, both author and reviewer inspect governing sources for material concepts, responsibilities, lifecycles, conditions, boundaries, and paths to determine which views are needed. Compare against skill selection triggers, account for reused views and material omissions, and check both directions (no unsupported behavior added; no material prose or contract rule omitted). Use [consistency comparison](principles.md#compare-related-representations) across related views.
+Before judging supplied models, both author and reviewer inspect governing sources for material concepts, responsibilities, permanent domain/runtime lifecycles, conditions, boundaries, and paths to determine which views are needed—excluding one-off migration, backfill-cutover, or rollout workflows that belong in execution plans. Compare against skill selection triggers, account for reused views and material omissions, and check both directions (no unsupported behavior added; no material prose or contract rule omitted). Use [consistency comparison](principles.md#compare-related-representations) across related views.
 
 ## Four-layer diagram verification
 

@@ -8,7 +8,7 @@ Label code-recovered behavior as observed behavior; inferred intent remains prop
 
 Where wording leaves applicability unclear, distinguish a continuing state (while it holds) from a triggering event (when it occurs), name the responsible system and required response, and state what happens on invalid or unwanted conditions. Refine prose, user stories, or Gherkin in place without adding another format. Resolve unclear referents, quantities, units, and time boundaries against governing sources without inventing thresholds.
 
-For new or materially changed scope, check applicable cross-cutting needs (security and privacy, accessibility, compliance, performance, reliability, migration, operational recovery) from the activities and evidence without adding boilerplate or inventing targets.
+For new or materially changed scope, check applicable cross-cutting needs (security and privacy, accessibility, compliance, performance, reliability, durable data-compatibility or cutover outcomes—not one-off file-cleanup plans—and operational recovery) from the activities and evidence without adding boilerplate or inventing targets.
 
 Honor requested formats and project conventions. During Draft and substantive Revise, use the [question-to-technique aid](models.md#choose-a-technique-for-the-question) and [requirements modelling](models.md) to select representations for the covered behavior, including settled rules. API and message schemas belong to `design-solution`; cite external contracts as constraints rather than designing them here. Do not duplicate typed `PK`/`FK` storage blocks inside `type: requirements` briefs when a domain or logical model owns those entities.
 

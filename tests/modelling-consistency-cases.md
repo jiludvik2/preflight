@@ -62,3 +62,23 @@ and decision-statement purity: split independently decidable rules into separate
 own `## Alternatives` (at least two options including a do-nothing baseline), state what is decided
 directly in `## Decision`, and move any narrowing, amendment, or supersession of `ADR-0010` into
 `## Consequences`.
+
+## Separate durable contracts from one-off migrations
+
+Supply a workspace reorganization that establishes a permanent single-writer directory layout while
+also needing current-to-target path mappings, a one-off migration script, clean-room rebuild
+verification, and caller rewiring across four downstream modules—followed by a request to create
+amendments to the four dependent designs. Apply the durable-contract two-part split: keep only the
+permanent target layout, naming/sharding rules, and runtime compatibility invariants in the single
+owning persistence design (revised in place unless repository conventions require a retained
+amendment), and route current-to-target path maps, cutover/rollback steps, and caller rewiring to
+an execution plan and pre-code sketch (never a migration/cutover statechart in the design).
+Challenge once before authoring four sibling amendments when those modules only need code rewiring
+rather than new permanent contracts.
+
+Supply a one-off storage consolidation that harvests legacy files, deduplicates copies, and proves
+offline rebuild without introducing new steady-state user-visible behavior or a new component
+boundary. Apply durable-contract admission: decline creating a standalone `REQUIREMENTS-NNN` brief
+or `DESIGN-NNN` for the one-off consolidation, record at most a concise ADR only if a lasting
+cross-package boundary changes, and route the migration work to an execution plan and pre-code
+sketch.

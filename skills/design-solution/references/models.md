@@ -17,7 +17,7 @@ Inspect concerns in priority order, raising the dominant risk or uncertainty. Wh
 | 3 | Concept identities, data relationships, or ownership affect technical behavior | Domain-to-technical mapping and class/ER view, or adequate canonical types/schemas. |
 | 4 | Execution paths, branches, loops, or handoffs determine end-to-end outcome | Activity or flow: Mermaid flowchart (including material linear handoffs). |
 | 5 | Call, message, or concurrency order determines a scenario's behavior | Interaction sequence: Mermaid `sequenceDiagram` for consequential scenarios. |
-| 6 | Technical behavior depends on lifecycle state | State machine: Mermaid `stateDiagram-v2` or a complete transition table when no diagram is selected. |
+| 6 | Technical behavior depends on a permanent domain or runtime lifecycle state | State machine: Mermaid `stateDiagram-v2` or a complete transition table when no diagram is selected (do not model one-off migration, backfill-cutover, or rollout workflows in durable designs; those belong in execution plans). |
 | 7 | Runtime placement, process isolation, or infrastructure affects operation | Deployment: Mermaid `C4Deployment`. |
 | 8 | Interacting conditions determine technical outcomes | Decision model: Markdown decision table with explicit hit policy. |
 | 9 | Deadlines or relative timing constrain behavior | Timing view: Mermaid `timeline` plus precise constraints in text. |

@@ -23,6 +23,22 @@ ENFORCEMENT_MATRIX: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "P1-2_source_input_provenance": (("independent-review-cases.md", "source field"),),
     "P1-3_incident_overfitting": (("requirements-review-cases.md", "non-normative"),),
+    "P1-4_migration_or_plan_as_durable_design": (
+        (
+            "test_durable_scope.py",
+            "test_transient_execution_headings_catch_incidents_and_allow_steady_state",
+        ),
+        (
+            "test_durable_scope.py",
+            "test_transient_delivery_ids_and_section_skips",
+        ),
+        (
+            "test_durable_scope.py",
+            "test_design_amendment_checks_and_cross_check_glossary",
+        ),
+        ("modelling-consistency-cases.md", "durable-contract two-part split"),
+        ("independent-review-cases.md", "caller rewiring"),
+    ),
     "P2-1_opaque_id_in_workflows_and_prose": (
         ("test_check_mermaid.py", "test_opaque_id_in_workflow_and_rfc_exemption"),
         ("test_check_artifact.py", "test_prose_shorthand_governance_id_check"),

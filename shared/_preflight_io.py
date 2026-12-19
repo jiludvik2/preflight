@@ -33,6 +33,18 @@ PLACEHOLDER_LABEL_RE = re.compile(
     r"Group|GROUP|Category|CATEGORY|Wave|WAVE|Batch|BATCH)\s+[A-F]"
     r")\b"
 )
+TRANSIENT_DELIVERY_ID_RE = re.compile(
+    r"\b(?:"
+    r"PLAN-(?=[A-Z0-9-]*\d)[A-Z0-9]{2,}(?:-[A-Z0-9]+)*"
+    r"|(?:PR|MR)\s*#\d+"
+    r"|(?i:sprint)\s+\d+"
+    r"|(?:Unit|UNIT|Slice|SLICE)\s+(?:"
+    r"[1-9]\d*[A-Z](?:\.\d+[A-Z]?)+(?:-\d+)?"
+    r"|[1-9]\d*(?:\.\d+[A-Z])+(?:-\d+)?"
+    r"|[1-9]\d*\.\d+(?:\.\d+|-\d+)"
+    r")"
+    r")\b"
+)
 HTML_APPROVED_TERMS_RE = re.compile(
     r"<!--\s*preflight:approved-terms\s+(?P<terms>[^;>]+?)"
     r";\s*(?:source|approved_by)\s*=\s*\S[^>]*-->",
@@ -431,38 +443,59 @@ def _clean_term_candidate(raw: str) -> str | None:
     cand = _TRAILING_PAREN_RE.sub("", cand).strip().strip("*_").rstrip(".,;:").strip()
     if not cand or _SENTENCE_BREAK_RE.search(cand):
         return None
-    if PLACEHOLDER_LABEL_RE.search(cand) is None:
+    if (
+        PLACEHOLDER_LABEL_RE.search(cand) is None
+        and TRANSIENT_DELIVERY_ID_RE.search(cand) is None
+    ):
         return None
     norm = norm_term(cand)
     return norm if len(norm.split()) <= _MAX_GLOSSARY_TERM_WORDS else None
 
 
-def _split_term_list(raw: str) -> list[str]:
-    return [seg for seg in re.split(r"[,;]", raw) if seg.strip()]
+def _unwrap_declared_code(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == "`" == s[-1] and "`" not in s[1:-1]:
+        return s[1:-1]
+    return INLINE_CODE_RE.sub(" ", s)
+
+
+def _split_term_list(raw: str, *, unwrap_code: bool = False) -> list[str]:
+    out: list[str] = []
+    for seg in re.split(r"[,;]", raw):
+        s = seg.strip()
+        if not s:
+            continue
+        if unwrap_code:
+            cleaned = s.strip("*_").strip()
+            s = _unwrap_declared_code(cleaned)
+        if s.strip():
+            out.append(s)
+    return out
 
 
 def extract_line_term_candidates(line: str, *, allow_plain_csv: bool) -> list[str]:
     """Return candidate term phrases declared on one Markdown glossary or definition line."""
-    stripped = INLINE_CODE_RE.sub(" ", line).strip()
-    if not stripped:
+    raw_stripped = line.strip()
+    if not raw_stripped:
         return []
-    if hm := _HEADING_LINE_RE.match(stripped):
-        return [_LEADING_SEC_NUM_RE.sub("", hm.group(1)).strip()]
-    if stripped.startswith("|"):
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
+    if hm := _HEADING_LINE_RE.match(raw_stripped):
+        head = _LEADING_SEC_NUM_RE.sub("", hm.group(1)).strip()
+        return [_unwrap_declared_code(head)]
+    if raw_stripped.startswith("|"):
+        cells = [c.strip() for c in raw_stripped.strip("|").split("|")]
         if cells and not all(_TABLE_SEP_RE.match(c) for c in cells):
-            return _split_term_list(cells[0])
+            return _split_term_list(cells[0], unwrap_code=True)
         return []
-    if lm := _LIST_PREFIX_RE.match(stripped):
+    if lm := _LIST_PREFIX_RE.match(raw_stripped):
         body = lm.group(1).strip()
     elif allow_plain_csv:
-        body = stripped
+        body = raw_stripped
     else:
         return []
     lhs = (
         _DEF_SPLIT_RE.split(body, maxsplit=1)[0] if _DEF_SPLIT_RE.search(body) else body
     )
-    return _split_term_list(lhs)
+    return _split_term_list(lhs, unwrap_code=True)
 
 
 def collect_declared_terms(

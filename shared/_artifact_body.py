@@ -12,6 +12,7 @@ from _preflight_io import (
     HTML_APPROVED_TERMS_RE,
     INLINE_CODE_RE,
     PLACEHOLDER_LABEL_RE,
+    TRANSIENT_DELIVERY_ID_RE,
     collect_declared_terms,
     consume_html_comment,
     extract_terms_from_comments,
@@ -37,8 +38,39 @@ _HISTORICAL_RECOVERY_RE = re.compile(
 _DECISION_TABLE_HEADING_RE = re.compile(r"\bdecision\s+table\b", re.IGNORECASE)
 _DT_HEADER_RE = re.compile(r"<!--\s*decision-table:\s*(.*?)\s*-->", re.DOTALL)
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
+_MD_LINK_KEEP_LABEL_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_LEADING_SEC_NUM_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
+_H2_H3_RE = re.compile(r"^ {0,3}(#{2,3})\s+(.*?)\s*(?:#+\s*)?$")
 _SKIP_PLACEHOLDER_SECTIONS = frozenset(
     {"references", "alternatives", "as-built", "observed"}
+)
+_SKIP_TRANSIENT_ID_SECTIONS = frozenset(
+    {
+        "references",
+        "related authorities",
+        "related documents",
+        "alternatives",
+        "as-built",
+        "observed",
+        "revision history",
+        "changelog",
+    }
+)
+_TRANSIENT_EXEC_HEADING_RE = re.compile(
+    r"\b(?:"
+    r"(?:current|legacy|old)(?:-|\s+)to(?:-|\s+)(?:target|new)"
+    r"|(?:implementation|execution)\s+plan"
+    r"|delivery\s+(?:plan|units)"
+    r"|work\s+breakdown"
+    r"|rollout\s+schedule"
+    r"|(?:one[- ]off|live)\s+migration"
+    r"|migration\s+(?:plan|steps|checklist|map|procedure)"
+    r"|cutover\s+(?:plan|procedure|checklist|steps|gate)"
+    r"|pr\s+(?:landing\s+order|checklists?|units|breakdown|sequence)"
+    r"|ordered\s+(?:units|prs?)"
+    r"|clean[- ]room\s+(?:gate|rebuild\s+proof)"
+    r")\b",
+    re.IGNORECASE,
 )
 _GLOSSARY_SECTION_WORDS = frozenset(
     {
@@ -497,12 +529,15 @@ def check_decision_tables(
     return findings
 
 
-def _is_skipped_placeholder_heading(title: str) -> bool:
-    low = title.lower()
+def _is_skipped_section(title: str, names: frozenset[str]) -> bool:
+    low = _LEADING_SEC_NUM_RE.sub("", title.strip()).lower()
     return any(
-        low == sec or low.startswith((f"{sec} ", f"{sec}(", f"{sec}:"))
-        for sec in _SKIP_PLACEHOLDER_SECTIONS
+        low == sec or low.startswith((f"{sec} ", f"{sec}(", f"{sec}:")) for sec in names
     )
+
+
+def _is_skipped_placeholder_heading(title: str) -> bool:
+    return _is_skipped_section(title, _SKIP_PLACEHOLDER_SECTIONS)
 
 
 def _is_glossary_heading(title: str) -> bool:
@@ -605,4 +640,101 @@ def check_prose_shorthand(
             for match in _PROSE_SHORTHAND_RE.finditer(stripped)
             if match.group("inf") is None
         )
+    return findings
+
+
+def check_transient_execution_headings(
+    body_lines: Sequence[tuple[int, str]],
+    path: str,
+    *,
+    status: str | None,
+    strict_historical: bool = False,
+) -> list[Finding]:
+    """Flag one-off migration, cutover, or execution-plan headings in durable specs."""
+    if not strict_historical and status != "proposed":
+        return []
+    visible_lines, _ = strip_html_comments(body_lines)
+    findings: list[Finding] = []
+    skip_h2 = False
+    skip_h3 = False
+    for line_no, visible in visible_lines:
+        if (m_sec := _H2_H3_RE.match(visible)) is not None:
+            level, sec_title = len(m_sec.group(1)), m_sec.group(2).strip()
+            skipped = _is_skipped_section(sec_title, _SKIP_TRANSIENT_ID_SECTIONS)
+            if level == 2:
+                skip_h2, skip_h3 = skipped, False
+            else:
+                skip_h3 = skipped
+        if skip_h2 or skip_h3:
+            continue
+        if (m_head := _at.HEADING_RE.match(visible)) is None:
+            continue
+        title = m_head.group(1).strip()
+        cleaned = _LEADING_SEC_NUM_RE.sub("", title.replace("`", "")).strip()
+        if _TRANSIENT_EXEC_HEADING_RE.search(cleaned):
+            findings.append(
+                Finding(
+                    path,
+                    line_no,
+                    f"heading {title!r} describes a one-off migration, cutover, or "
+                    "execution-plan concern; move current-to-target mappings, cutover "
+                    "steps, and delivery sequencing to an execution plan or pre-code "
+                    "sketch and keep only durable steady-state contracts here",
+                )
+            )
+    return findings
+
+
+def check_transient_delivery_ids(
+    body_lines: Sequence[tuple[int, str]],
+    path: str,
+    *,
+    status: str | None,
+    strict_historical: bool = False,
+    approved_terms: frozenset[str] = frozenset(),
+) -> list[Finding]:
+    """Flag transient plan, PR, sprint, or delivery-unit IDs in durable spec prose."""
+    if not strict_historical and status != "proposed":
+        return []
+    visible_lines, comments = strip_html_comments(body_lines)
+    merged_approved = approved_terms | extract_terms_from_comments(
+        comments, HTML_APPROVED_TERMS_RE
+    )
+    findings: list[Finding] = []
+    skip_h2 = False
+    skip_h3 = False
+    seen: set[tuple[int, str]] = set()
+    for line_no, visible in visible_lines:
+        if (m_sec := _H2_H3_RE.match(visible)) is not None:
+            level, title = len(m_sec.group(1)), m_sec.group(2).strip()
+            skipped = _is_skipped_section(title, _SKIP_TRANSIENT_ID_SECTIONS)
+            if level == 2:
+                skip_h2, skip_h3 = skipped, False
+            else:
+                skip_h3 = skipped
+        if skip_h2 or skip_h3:
+            continue
+        cleaned = re.sub(
+            r"[ \t]+",
+            " ",
+            _MD_LINK_KEEP_LABEL_RE.sub(r"\1", visible.replace("`", "")),
+        )
+        cleaned_lower = cleaned.lower()
+        for match in TRANSIENT_DELIVERY_ID_RE.finditer(cleaned):
+            tok_norm = norm_term(match.group(0))
+            if (line_no, tok_norm) in seen or is_approved_at(
+                cleaned_lower, match.start(), tok_norm, merged_approved
+            ):
+                continue
+            seen.add((line_no, tok_norm))
+            findings.append(
+                Finding(
+                    path,
+                    line_no,
+                    f"transient delivery identifier {match.group(0)!r} in durable "
+                    "document prose; replace plan, PR, sprint, or delivery-unit IDs "
+                    "with durable domain or technical scope (or move historical "
+                    "pointers to ## References)",
+                )
+            )
     return findings
