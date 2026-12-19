@@ -18,9 +18,7 @@ architecture, conditions and outcomes for requirements, and operations and seman
 Use tables for comparisons and diagrams where they explain relationships. Do not repeat the same
 rule in several formats without a reason.
 
-Keep sentences direct and readable. Preserve articles, clear referents, stable terminology and
-necessary context. Replace filler and decorative emphasis with specific meaning. Do not shorten a
-document by omitting the explanation a human or implementing agent needs.
+Keep sentences short, active, and readable across prose, diagram nodes, table headers, and section lead-ins. Define unfamiliar domain terms on first use, avoid stacked noun strings, avoid 40-word multi-clause sentences, and never coin numbered or lettered placeholders (`Tier 1`, `Bucket A`, `Category 2`) when a concrete name exists. Preserve articles, clear referents, stable terminology and necessary context. Run a structural rewrite check before freezing durable content to remove filler, decorative emphasis, and personified dates, tables, or components without omitting explanation a human or implementing agent needs.
 
 Review the complete affected result separately for semantic correctness and comprehension. Can the
 reader explain its purpose and normal path, identify important exceptions, and determine the next

@@ -8,13 +8,19 @@ Label code-recovered behavior as observed behavior; inferred intent remains prop
 
 Where wording leaves applicability unclear, distinguish a continuing state (while it holds) from a triggering event (when it occurs), name the responsible system and required response, and state what happens on invalid or unwanted conditions. Refine prose, user stories, or Gherkin in place without adding another format. Resolve unclear referents, quantities, units, and time boundaries against governing sources without inventing thresholds.
 
-For new or materially changed scope, check applicable cross-cutting needs (security and privacy, accessibility, compliance, performance, reliability, migration, operational recovery) from the activities and evidence without adding boilerplate or inventing targets.
+For new or materially changed scope, check applicable cross-cutting needs (security and privacy, accessibility, compliance, performance, reliability, durable data-compatibility or cutover outcomes—not one-off file-cleanup plans—and operational recovery) from the activities and evidence without adding boilerplate or inventing targets.
 
-Honor requested formats and project conventions. During Draft and substantive Revise, use the [question-to-technique aid](models.md#choose-a-technique-for-the-question) and [requirements modelling](models.md) to select representations for the covered behavior, including settled rules. API and message schemas belong to `design-solution`; cite external contracts as constraints rather than designing them here.
+Honor requested formats and project conventions. During Draft and substantive Revise, use the [question-to-technique aid](models.md#choose-a-technique-for-the-question) and [requirements modelling](models.md) to select representations for the covered behavior, including settled rules. API and message schemas belong to `design-solution`; cite external contracts as constraints rather than designing them here. Do not duplicate typed `PK`/`FK` storage blocks inside `type: requirements` briefs when a domain or logical model owns those entities.
 
-Acceptance examples should cover normal, boundary, and failure cases from the user's or external consumer's perspective while keeping the governing rule explicit. For open-world ingestion or classification rules, inspect real source artifacts before finalizing obligations and settle three properties explicitly: (1) whether decisive facts span multiple dated records over time rather than a single snapshot, (2) the burden-of-proof direction (whether evidence must prove the condition holds or prove an interruption or violation), and (3) false-positive versus false-negative tolerance (recall versus precision). Gherkin states preconditions, events, and observable outcomes without prescribing UI mechanics unless required; Gherkin text alone does not prove an executable test exists. Separate inspectable repository facts from open product choices, and propose independently valuable slices only when helpful.
+Acceptance examples should cover normal, boundary, and failure cases from the user's or external consumer's perspective while keeping the governing rule explicit. When obligations derive outputs from external or upstream records, name the authoritative input sources, business derivation and precedence rules, and required behavior on missing or conflicting inputs while leaving wire schemas and parsers to `design-solution`. For open-world ingestion or classification rules, inspect real source artifacts before finalizing obligations and settle three properties explicitly: (1) whether decisive facts span multiple dated records over time rather than a single snapshot, (2) the burden-of-proof direction (whether evidence must prove the condition holds or prove an interruption or violation), and (3) false-positive versus false-negative tolerance (recall versus precision). Gherkin states preconditions, events, and observable outcomes without prescribing UI mechanics unless required; Gherkin text alone does not prove an executable test exists. Separate inspectable repository facts from open product choices, and propose independently valuable slices only when helpful.
 
 For [upstream boundary changes](../../../shared/principles.md#upstream-changes-and-return-checks), verify whether affected acceptance criteria need updates.
+
+## Existing systems and experimental work
+
+Inspect the executable path rather than reports about it: code, tests, entry points, configuration, stored examples, and local changes. Record what was inspected, what ran, and what remains inferred. Retain links to supporting code or run evidence, label inferred intent as proposed, and never invent historical reasons for implementation choices.
+
+Separate reusable tested capability from experiment-only orchestration and manual judgment. For each capability, state whether the proposal reuses, extracts, adapts, replaces, or leaves it experimental. Capture material transfer obligations (setup, configuration, production entry point, recovery, offline replay) and representative inputs/outputs when they affect scope or proof. When work is in flight, read [execution handoff](../../../shared/execution-handoff.md) and never rely on another worktree's uncommitted state.
 
 ## Durable identity
 
@@ -87,7 +93,7 @@ Apply the rules to small, realistic cases covering normal paths, boundaries, mis
 
 Inspect meaning separately from wording using shared writing guidance: place purpose, scope, and constraints before detail, keep actors and referents concrete, and split reusable domain models or large examples into their owning artifact locations with a short reading route when a single file becomes hard to navigate. Keep short changes together and give each normative rule one owner.
 
-A cold reader with the document and its cited references must be able to explain the objective, identify applicable obligations, and reach a supported result (or name the exact unresolved fact or choice) without this chat.
+A cold reader with the document and its cited references must be able to explain the objective, identify applicable obligations, and reach a supported result (or name the exact unresolved fact or choice) without this chat or its triggering execution plan.
 
 ### Report findings and limits
 

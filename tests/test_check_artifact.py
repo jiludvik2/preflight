@@ -33,6 +33,10 @@ Requirement summary.
 
 Details.
 
+### Option B
+
+Keep status quo.
+
 ## Decision
 
 Choose Option A.
@@ -1496,6 +1500,314 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
                 api_b.resolve(),
             },
             {Path(f["path"]).resolve() for f in findings},
+        )
+
+
+class CheckArtifactBodyLintTests(unittest.TestCase):
+    def _adr(
+        self,
+        *,
+        status: str = "proposed",
+        decision: str = "`ADR-0061-D1` MUST: Publish standalone read-only streams.",
+        alternatives: str = (
+            "| Option | Summary |\n| --- | --- |\n"
+            "| 1. Standalone stream | Selected |\n| 2. Status quo | Do nothing |"
+        ),
+    ) -> str:
+        fm = f"type: adr\nid: ADR-0061\nstatus: {status}\n" + (
+            'accepted_on: "2026-12-18"\nacceptance_ref: operator\n'
+            if status == "accepted"
+            else ""
+        )
+        body = f"""
+# Example ADR
+
+## Context
+
+Context text.
+
+## Requirements
+
+Criteria.
+
+## Alternatives
+
+{alternatives}
+
+## Decision
+
+{decision}
+
+## Justification
+
+Evidence.
+
+## Consequences
+
+Narrows `ADR-0056-D5`.
+
+## Verification
+
+Observed proof.
+
+## References
+
+- [artifacts](artifacts.md)
+"""
+        return doc(fm, body)
+
+    def test_adr_decision_purity_and_historical_gating(self) -> None:
+        clean = self._adr()
+        self.assertEqual((), check_artifact.check_text(clean, path="adr.md").findings)
+
+        bad_patch = self._adr(
+            decision=(
+                "`ADR-0061-D1` MUST: Make service sole owner, amending `ADR-0055-R1`, "
+                "`ADR-0055-R2`, `DESIGN-004-AMENDMENT-002`, and refining `REQUIREMENTS-009`."
+            )
+        )
+        rep = check_artifact.check_text(bad_patch, path="adr.md")
+        self.assertEqual(3, len(rep.findings), rep.findings)
+        msgs = "\n".join(f.message for f in rep.findings)
+        self.assertIn("ADR-0055", msgs)
+        self.assertIn("DESIGN-004-AMENDMENT-002", msgs)
+        self.assertIn("REQUIREMENTS-009", msgs)
+        self.assertIn("## Consequences", msgs)
+
+        accepted_legacy = self._adr(
+            status="accepted",
+            decision=(
+                "`ADR-0061-D1` MUST: Own Bronze, amending `ADR-0055-R1`.\n\n"
+                "`ADR-0061-D2` MUST: Export net-new captures, amending `ADR-0055-D2`."
+            ),
+        )
+        self.assertEqual(
+            (), check_artifact.check_text(accepted_legacy, path="adr.md").findings
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_path = Path(tmp) / "adr-legacy.md"
+            legacy_path.write_text(accepted_legacy, encoding="utf-8")
+            cli_default = subprocess.run(
+                [sys.executable, str(SCRIPT), str(legacy_path)],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            self.assertEqual(0, cli_default.returncode, cli_default.stdout)
+            cli_strict = subprocess.run(
+                [sys.executable, str(SCRIPT), "--strict-historical", str(legacy_path)],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            self.assertEqual(1, cli_strict.returncode, cli_strict.stdout)
+            self.assertIn("ADR-0055", cli_strict.stdout)
+            self.assertIn("2 separate rules", cli_strict.stdout)
+
+    def test_adr_multi_decision_and_alternatives_minimum(self) -> None:
+        bundled = self._adr(
+            decision=(
+                "`ADR-0061-D1` MUST: Allow register signals.\n\n"
+                "`ADR-0061-D2` MUST: Gate on session open.\n\n"
+                "`ADR-0061-D3` MUST: Publish standalone streams."
+            )
+        )
+        rep = check_artifact.check_text(bundled, path="adr.md")
+        self.assertEqual(1, len(rep.findings), rep.findings)
+        self.assertIn("3 separate rules", rep.findings[0].message)
+
+        numbered = self._adr(
+            decision="1. Allow register signals.\n2. Publish standalone streams."
+        )
+        rep_num = check_artifact.check_text(numbered, path="adr.md")
+        self.assertEqual(1, len(rep_num.findings), rep_num.findings)
+        self.assertIn("2 separate rules", rep_num.findings[0].message)
+
+        h3_split = self._adr(
+            decision="### Rule A\n\nKeep streams isolated.\n\n### Rule B\n\nGate on open."
+        )
+        rep_h3 = check_artifact.check_text(h3_split, path="adr.md")
+        self.assertEqual(1, len(rep_h3.findings), rep_h3.findings)
+        self.assertIn("2 separate rules", rep_h3.findings[0].message)
+
+        indented_subitems = self._adr(
+            decision=(
+                "`ADR-0061-D1` MUST: Publish standalone streams with two properties:\n"
+                "    1. Immutable per release.\n"
+                "    2. Read-only for consumers."
+            )
+        )
+        self.assertEqual(
+            (), check_artifact.check_text(indented_subitems, path="adr.md").findings
+        )
+
+        approved = self._adr(
+            decision=(
+                "<!-- preflight:coupled-rules approved_by=lead -->\n"
+                "`ADR-0061-D1` MUST: Primary rule.\n\n"
+                "`ADR-0061-D2` MUST: Inseparable paired rule."
+            )
+        )
+        self.assertEqual(
+            (), check_artifact.check_text(approved, path="adr.md").findings
+        )
+
+        one_alt_bullets = self._adr(
+            alternatives="### Option A\n\n- Pro: fast.\n- Con: complex."
+        )
+        rep_alt = check_artifact.check_text(one_alt_bullets, path="adr.md")
+        self.assertEqual(1, len(rep_alt.findings), rep_alt.findings)
+        self.assertIn("at least 2", rep_alt.findings[0].message)
+
+        historical = self._adr(
+            alternatives="Historical recovery: alternatives were unknown at adoption."
+        )
+        self.assertEqual(
+            (), check_artifact.check_text(historical, path="adr.md").findings
+        )
+
+    def test_typed_decision_table_contract_and_untyped_markdown(self) -> None:
+        valid_table = """# Model
+
+### Eligibility decision table
+
+<!-- decision-table:
+  hit_policy=unique;
+  inputs=held:enum(YES,NO), valid:enum(YES,NO);
+  outputs=action:enum(HOLD,INVALIDATE,BUY,STAY_FLAT)
+-->
+| held | valid | action |
+| --- | --- | --- |
+| YES | YES | HOLD |
+| YES | NO | INVALIDATE |
+| NO | YES | BUY |
+| NO | NO | STAY_FLAT |
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            model_path = Path(tmp) / "model.md"
+            model_path.write_text(valid_table, encoding="utf-8")
+            cli_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--allow-untyped-markdown",
+                    str(model_path),
+                ],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            self.assertEqual(0, cli_ok.returncode, cli_ok.stdout + cli_ok.stderr)
+
+        trivial_table = """# Model
+
+### Small decision table
+
+<!-- decision-table: hit_policy=unique; inputs=held:enum(YES,NO), valid:enum(YES,NO); outputs=action -->
+| held | valid | action |
+| --- | --- | --- |
+| YES | * | HOLD |
+| NO | * | STAY_FLAT |
+"""
+        rep_triv = check_artifact.check_text(
+            trivial_table, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_triv.findings), rep_triv.findings)
+        self.assertIn("minimum 2 inputs and 4 rows", rep_triv.findings[0].message)
+
+        bool_overlap = """# Model
+
+### Boolean overlap decision table
+
+<!-- decision-table: hit_policy=unique; inputs=a:bool, b:bool; outputs=action -->
+| a | b | action |
+| --- | --- | --- |
+| TRUE | YES | HOLD |
+| YES | TRUE | BUY |
+| FALSE | YES | SKIP |
+| FALSE | NO | FLAT |
+"""
+        rep_ov = check_artifact.check_text(
+            bool_overlap, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_ov.findings), rep_ov.findings)
+        self.assertIn("overlapping rows", rep_ov.findings[0].message)
+
+        bad_output_wildcard = valid_table.replace(
+            "| YES | YES | HOLD |", "| YES | YES | * |"
+        )
+        rep_out = check_artifact.check_text(
+            bad_output_wildcard, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_out.findings), rep_out.findings)
+        self.assertIn("output cell", rep_out.findings[0].message)
+
+        bad_cell = valid_table.replace("| YES | YES | HOLD |", "| MAYBE | YES | HOLD |")
+        rep_cell = check_artifact.check_text(
+            bad_cell, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_cell.findings), rep_cell.findings)
+        self.assertIn("not in declared domain", rep_cell.findings[0].message)
+
+        missing_hdr = """# Model
+
+### Missing header decision table
+
+| a | b | out |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+"""
+        rep_miss = check_artifact.check_text(
+            missing_hdr, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_miss.findings), rep_miss.findings)
+        self.assertIn("requires a typed", rep_miss.findings[0].message)
+
+        malformed_hdr = """# Model
+
+<!-- decision-table: hit_policy=bogus; inputs=a:bool -->
+| a | out |
+| --- | --- |
+| TRUE | X |
+"""
+        rep_mal = check_artifact.check_text(
+            malformed_hdr, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_mal.findings), rep_mal.findings)
+        self.assertIn("malformed", rep_mal.findings[0].message)
+
+    def test_prose_shorthand_governance_id_check(self) -> None:
+        bad_req = doc(
+            "type: requirements\nid: REQUIREMENTS-009\nstatus: proposed",
+            "\n## Requirements\n\n- REQ-009-001: Always enforce `ADR-0056`.\n",
+        )
+        rep = check_artifact.check_text(bad_req, path="req.md")
+        self.assertEqual(1, len(rep.findings), rep.findings)
+        self.assertIn("enforce `ADR-0056`", rep.findings[0].message)
+
+        bad_design = doc(
+            "type: design\nid: DESIGN-025\nstatus: proposed",
+            (
+                "\n## Design\n\nFollow DESIGN-019.\n\n"
+                "```text\nEnforce ADR-0056 inside fenced example.\n```\n\n"
+                "## References\n\n- Enforce ADR-0056 in references section.\n"
+            ),
+        )
+        rep_des = check_artifact.check_text(bad_design, path="design.md")
+        self.assertEqual(1, len(rep_des.findings), rep_des.findings)
+        self.assertIn("Follow DESIGN-019", rep_des.findings[0].message)
+
+        good_req = doc(
+            "type: requirements\nid: REQUIREMENTS-009\nstatus: proposed",
+            (
+                "\n## Requirements\n\n"
+                "- REQ-009-001: Keep register outputs research-only per [ADR-0056](adr/0056.md).\n"
+                "- REQ-009-002: Apply [the custom check](foo.md) ADR-0056 details below.\n"
+                "- REQ-009-003: To satisfy `ADR-0059` and `REQ-008-001`:\n"
+            ),
+        )
+        self.assertEqual(
+            (), check_artifact.check_text(good_req, path="req.md").findings
         )
 
 

@@ -51,13 +51,15 @@ Test multi-effect clauses with a concrete case to see whether effects can hold o
 
 ## Persisted state and schema evolution
 
-When a design alters persisted records, queues, or storage schemas, specify the migration and rollback contract:
+Separate **ongoing steady-state compatibility contracts** (owned by the technical design) from **one-off migration execution** (owned by an execution plan and pre-code module/signature sketch):
 
-- **Compatibility with existing stored records.** State how readers and writers handle data from prior releases. Examples include read-old defaults, dual-read and dual-write windows, and expand-contract phases.
-- **Mixed-version and crash-recovery safety.** Define how old and new releases behave when both run during a rollout or backfill. Make transitions idempotent or resumable if a crash leaves partial state.
-- **Rollback behavior.** State whether the prior release can read newly written records without error or corruption, or whether the migration is irreversible. Require an explicit deployment gate before any irreversible migration.
-- **SQL schema and migration verification (`elinvar`).** For non-trivial SQL DDL (`CREATE TABLE`, constraints, triggers) or migration steps, optionally verify the post-migration schema with `elinvar import`, `elinvar run <schema.sql>`, `elinvar discover <schema.sql>`, or `elinvar check <schema.sql> --with <promises.als>` (or `elinvar diff BASE --migration MIG.sql` when tables and columns match on both sides) under [relational model checks](../../../shared/diagramming.md#relational-model-checks) when `elinvar` is on `PATH`, aligning compared columns with matching `REFERENCES` where needed and reporting `skipped` or `not_compared` rules honestly.
-- **Mixed-version rollout and backfill models.** For optional temporal models of interleaved old and new writers, crash-idempotent backfill, and prior-release rollback readability, see [structural modeling patterns](../../../shared/diagramming.md#structural-modeling-patterns).
+- **Keep in the design — steady-state compatibility and recovery invariants:**
+  - **Compatibility with existing stored records.** State how readers and writers handle prior-version formats that remain supported at runtime (for example read-old defaults, runtime-read legacy alias maps, or expand-contract dual-read/dual-write invariants while old and new binaries serve live traffic concurrently).
+  - **Mixed-version and crash-recovery safety.** Define how old and new releases behave when both run concurrently against shared storage, and keep steady-state writers idempotent or resumable after partial crashes.
+  - **Rollback invariants.** State whether a prior release can safely read newly written records without corruption, or whether a format transition is irreversible and requires a deployment gate.
+  - **SQL schema and migration verification (`elinvar`).** For non-trivial SQL DDL (`CREATE TABLE`, constraints, triggers) or schema diffs, optionally verify the resulting schema with `elinvar import`, `elinvar run <schema.sql>`, `elinvar discover <schema.sql>`, or `elinvar check <schema.sql> --with <promises.als>` (or `elinvar diff BASE --migration MIG.sql` when tables and columns match on both sides) under [relational model checks](../../../shared/diagramming.md#relational-model-checks) when `elinvar` is on `PATH`, aligning compared columns with matching `REFERENCES` where needed and reporting `skipped` or `not_compared` rules honestly.
+  - **Mixed-version rollout and backfill models.** For optional temporal models of interleaved old and new writers, crash-idempotent backfill, and prior-release rollback readability, see [structural modeling patterns](../../../shared/diagramming.md#structural-modeling-patterns).
+- **Keep out of the design — one-off transition mechanics:** Place current-to-target legacy path mappings, retired filename lists, one-time data harvests, cutover/rollback checklists, clean-room rebuild gates, and PR or unit landing order in an execution plan or runbook, never in a durable design or sibling amendment.
 
 ## HTTP and external contracts
 

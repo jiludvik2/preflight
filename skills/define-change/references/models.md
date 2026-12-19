@@ -29,7 +29,7 @@ Inspect covered behavior in the priority order below, raising the concern that d
 | Priority | Material requirements or domain content | Required explanatory coverage |
 | --- | --- | --- |
 | 1 | Concepts whose identity, meaning, relationships, or cardinalities affect rules | Conceptual domain model with definitions and relevant relationship constraints (never substitute DB tables). |
-| 2 | Permitted actions or event effects depend on lifecycle state | [Statechart](#state-transitions) in Mermaid `stateDiagram-v2` (or transition table when no diagram is selected) with events, guards, and effects per distinct lifecycle (a status word alone does not trigger one). |
+| 2 | Permitted actions or event effects depend on a permanent domain lifecycle state | [Statechart](#state-transitions) in Mermaid `stateDiagram-v2` (or transition table when no diagram is selected) with events, guards, and effects per distinct lifecycle (a status word alone does not trigger one, and one-off migration or rollout checklists belong in execution plans). |
 | 3 | Combinations of conditions determine permitted or required outcomes | Decision table with explicit inputs, outcomes, and hit policy (a simple isolated rule can use a boundary example). |
 | 4 | Scope, external responsibilities, information restrictions, or meanings differ across boundaries | System context for external boundary; context map for meaning boundaries and translations; responsibility matrix where role distinctions need it. |
 | 5 | Business paths, ordering, branches, or handoffs determine an outcome | Outcome-oriented business flowchart including alternative and unsuccessful paths. |
@@ -48,27 +48,25 @@ Before creating models, check source support via [decision-completeness checks](
 
 ### Context maps
 
-Run [context analysis](domain-meaning.md#contexts-and-relationships) first. Show each context's purpose, meaning scope, links to local definitions, supplying/consuming roles, dependency direction, translations, information restrictions, lost distinctions, and shared agreements. Distinguish information flow, semantic dependency, and decision ownership with labels or a legend. An explicit request to draw a context map requires a diagram. A context map does not choose software components or deployment, and a C4 system context never substitutes for it. If drawn as a Mermaid flowchart, check acyclicity with [check_mermaid.py](../../../shared/check_mermaid.py) (`--acyclic`), and use [structural modeling patterns](../../../shared/diagramming.md#structural-modeling-patterns) for optional `elinvar` translation-sufficiency checks.
+Run [context analysis](domain-meaning.md#contexts-and-relationships) first. Show each context's purpose, meaning scope, local definition links, supplying and consuming roles, dependency direction, translations, information restrictions, lost distinctions, and shared agreements. Distinguish information flow, semantic dependency, and decision ownership with labels or a legend. An explicit request to draw a context map requires a diagram. A context map does not choose software components or deployment, and a C4 system context never substitutes for it.
 
 ### Concepts and relationships
 
-Use UML-style conceptual class notation (or repo equivalent) with governing terms. Distinguish identity, membership, and association; name meaningful relationships and cardinalities; keep concepts independent of storage and preserve actual scope (do not infer whole-subject effects from subsets). When cross-entity rules, uniqueness, acyclicity, or cardinality invariants are non-trivial, optionally verify them with `elinvar` under [relational model checks](../../../shared/diagramming.md#relational-model-checks).
+Use UML-style conceptual class notation (or repo equivalent) with governing terms. Distinguish identity, membership, and association; name meaningful relationships and cardinalities; keep concepts independent of storage and preserve actual scope (do not infer whole-subject effects from subsets).
 
 For contribution graphs, separate necessary results from alternatives, share child nodes only when outcome and criteria match, and distinguish contribution from execution order. For traceability matrices, link obligations to exact output revisions and expose missing or stale links.
 
 ### Activities
 
-Give each flowchart one clear process question and a consistent level of detail. Name actors, starting conditions, observable end outcomes, explicit decision questions, and guarded branches (never hide outcome-selecting logic inside a generic "validate" or "process" box). Include supported failure, incomplete, waiting, and retry paths (loops require a progress condition and exit; joins state all vs. any; "for each" never implies unspecified concurrency). Name handoffs and next responsible roles. Run [check_mermaid.py](../../../shared/check_mermaid.py) on Mermaid flowcharts to catch `trap_cycle`, `unreachable_cycle`, `diamond_underbranched`, `diamond_unlabeled_edge`, and `isolated_node`.
+Give each flowchart one clear process question and a consistent level of detail. Name actors, starting conditions, observable end outcomes, explicit decision questions, and guarded branches (never hide outcome-selecting logic inside a generic "validate" or "process" box). Include supported failure, incomplete, waiting, and retry paths (loops require a progress condition and exit; joins state all vs. any; "for each" never implies unspecified concurrency). Name handoffs and next responsible roles.
 
 ### State transitions
 
-Name the subject in the title and keep independent dimensions (assessments, conditions, execution controls, completion codes) and separate subjects in separate lifecycles. Include a distinction as a state only when it changes behavior or obligations. Use concise state names and distinguish states ("awaiting evidence"), events ("evidence received"), and activities ("assess eligibility"). Put triggers and guards on transitions, and add a short before/after trace table distinguishing observations from domain facts and leaving unsupported precedence unresolved when cross-subject event ordering matters.
-
-Follow [shared diagramming](../../../shared/diagramming.md#statecharts-and-mermaid-state-models) for Mermaid `stateDiagram-v2` state models, invariants, and checking limits (no formal model checking). Run [check_mermaid.py](../../../shared/check_mermaid.py) on Mermaid `stateDiagram-v2` blocks for per-region reachability, terminal paths, and ambiguous transitions.
+Name the subject in the title and keep independent dimensions (assessments, conditions, execution controls, completion codes) and separate subjects in separate lifecycles. Include a distinction as a state only when it changes behavior or obligations. Use concise state names and distinguish states ("awaiting evidence"), events ("evidence received"), and activities ("assess eligibility"). Put triggers and guards on transitions, and add a short before/after trace table when cross-subject event ordering matters.
 
 ### Decisions and coverage
 
-State the decision question, inputs and allowed values, outputs, wildcard meaning, unknown-vs-false distinction, and hit policy (for example Unique, without inventing precedence from row order). Check reachable overlaps, uncovered combinations, boundaries, and exclusions manually alongside explicit boundary examples (an example per row never proves overlap or gap coverage, and report manual review limits honestly). Do not claim executable DMN conformance from a Markdown table.
+State the decision question, inputs and allowed values, outputs, wildcard meaning, unknown-vs-false distinction, and hit policy. Precede each decision table with a typed `<!-- decision-table: hit_policy=...; inputs=...; outputs=... -->` comment so `check_artifact.py` can check domains and row disjointness. Do not claim executable DMN conformance from a Markdown table.
 
 ### Time constraints and timelines
 
@@ -84,4 +82,4 @@ Place each view beside its owning rules or in the owning domain document. State 
 
 ## Verify and report
 
-Run [independent model-coverage inspection](../../../shared/diagramming.md#independent-model-coverage-inspection), [consistency comparison](../../../shared/principles.md#compare-related-representations) across concepts, guards, flows, lifecycles, and contexts, and [four-layer diagram verification](../../../shared/diagramming.md#four-layer-diagram-verification) (describe Mermaid class/flow views as UML-style rather than full UML conformance). Also run [deterministic Mermaid checks](../../../shared/diagramming.md#deterministic-mermaid-checks) (`check_mermaid.py`), plus optional [Elinvar checks](../../../shared/diagramming.md#relational-model-checks) and [structural modeling patterns](../../../shared/diagramming.md#structural-modeling-patterns) when applicable and on `PATH`. Report created or revised views, locations, gaps, performed checks, and unverified limits.
+Apply [shared diagramming](../../../shared/diagramming.md) for independent model-coverage inspection, four-layer diagram verification, Mermaid `stateDiagram-v2` state models, `check_mermaid.py`, and optional `elinvar` checks, together with [consistency comparison](../../../shared/principles.md#compare-related-representations). Describe Mermaid class and flow views as UML-style rather than full UML conformance. Report created or revised views, locations, gaps, performed checks, and unverified limits.

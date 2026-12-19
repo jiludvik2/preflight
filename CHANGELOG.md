@@ -6,6 +6,19 @@ Preflight follows [Semantic Versioning](https://semver.org/) (`0.x.y` while pre-
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
+### Added
+- Deterministic artifact-body and Mermaid model lints (`shared/_artifact_body.py`, `shared/_mermaid_models.py`): ADR decision-statement purity and multi-decision/alternatives checks (`--strict-historical`), unlinked prose shorthand detection, typed Markdown decision-table contract checks inside `check_artifact.py` (`--allow-untyped-markdown`), ERD and `classDiagram` structural lints (`entity_wrapper_name`, `erd_type_conflict`, `erd_duplicate_entity`, `erd_many_to_many`), and workflow opaque-ID checks (`--allow-traceability-ids`).
+- Unapproved placeholder-label and casual abstract-jargon guards (`unapproved_placeholder_label`) across prose and Mermaid workflows, with governed-term allowlists via `--glossary <file>` and `<!-- preflight:approved-terms ...; source=... -->` (plus cross-document sharing in `--cross-check`).
+- Durable-contract admission, two-part steady-state vs. one-off migration split, downstream caller-rewiring vs. contradicted-contract partitioning, and deterministic `check_artifact.py` lints for one-off execution/migration headings and transient delivery IDs (`PLAN-*`, `PR #N`, `Sprint N`, dotted `Unit`/`Slice` IDs; `tests/test_durable_scope.py`).
+- Variation-axis counter-instance framing in Step 1 independent review, layer-partitioned Step 2 review bundles (at most one layer and three governing files per turn), hardened six-probe review criteria (including artifact necessity in Probe 6), and the maintainer enforcement matrix (`tests/test_enforcement_matrix.py`, `tests/test_placeholder_labels.py`, `tests/test_durable_scope.py`).
+
+### Changed
+- Shifted bundled `shared/writing.md` guidance from a final polish pass to pre-drafting load plus a pre-freeze structural rewrite check covering prose, diagram nodes, table headers, and lead-ins; strengthened durable-prose rules against execution-plan labels, echoed front matter, and boilerplate.
+- Deduplicated model verification references into `shared/diagramming.md`, split dense Elinvar reporting bullets, and consolidated `skills/define-change/references/existing-systems.md` into `skills/define-change/references/requirements.md#existing-systems-and-experimental-work`.
+- Expanded `tests/test_package.py` leak guardrails to also block `render-mermaid`, `technical-writing`, and `unslop`.
+
 ## [0.7.0] - 2026-12-18
 
 First tagged public release, reflecting the seven milestones published on `main` since initial release.
