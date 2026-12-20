@@ -626,8 +626,8 @@ flowchart TD
             """
 ```mermaid
 flowchart TD
-  Start([Start]) --> D1{Meets ADR-0056?}
-  D1 -->|ADR-0056| S1[Apply DESIGN-019]
+  Start([Start]) --> D1{Meets ADR-002?}
+  D1 -->|ADR-002| S1[Apply DESIGN-005]
   D1 -->|no| Fail[Stop]
   S1 --> Done[Done]
 ```
@@ -635,7 +635,7 @@ flowchart TD
 ```mermaid
 stateDiagram-v2
   [*] --> Open
-  Open --> Closed : submit [ADR-0044]
+  Open --> Closed : submit [ADR-003]
   Closed --> [*]
 ```
 """,
@@ -654,7 +654,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
   %% preflight:traceability-diagram
-  Start([Start]) --> D1{Meets ADR-0056?}
+  Start([Start]) --> D1{Meets ADR-002?}
   D1 -->|yes| Done[Done]
   D1 -->|no| Fail[Stop]
 ```
@@ -667,11 +667,11 @@ flowchart TD
             """
 ```mermaid
 flowchart TD
-  Start([Start]) --> D1{Register coverage complete?}
+  Start([Start]) --> D1{Ledger coverage complete?}
   D1 -->|yes| S1["Canonicalize JSON (RFC-8785)"]
-  D1 -->|no| S2["Verify SHA-256 (ADR-0060)"]
-  S1 --> S3["EcbDailyFxExecutor (ADR-0058)"]
-  S2 --> S4["Fetch ECB FX rates (ADR-0058)"]
+  D1 -->|no| S2["Verify SHA-256 (ADR-004)"]
+  S1 --> S3["FxRateWorker (ADR-003)"]
+  S2 --> S4["Fetch daily FX rates (ADR-003)"]
   S3 --> Done[Done]
   S4 --> Done
 ```
@@ -686,14 +686,14 @@ flowchart TD
             """
 ```mermaid
 erDiagram
-  REGULATORY_FILING }o--o{ ISSUER
-  TAKEOVER_OFFEROR_LINK ||--o{ ISSUER
-  REGULATORY_FILING["Regulatory Filing"] {
+  INVOICE }o--o{ CUSTOMER
+  ORDER_BUYER_LINK ||--o{ CUSTOMER
+  INVOICE["Customer Invoice"] {
     list~string~ tags
-    string filing_id PK
-    int filing_id
+    string invoice_id PK
+    int invoice_id
   }
-  REGULATORY_FILING {
+  INVOICE {
     string[] extra
   }
 ```
@@ -724,6 +724,31 @@ classDiagram
         self.assertEqual(2, codes.count("erd_duplicate_entity"), findings)
         self.assertEqual(1, codes.count("class_unlabeled_association"), findings)
 
+        # Conceptual ERD with plain attributes (no PK/FK keys) allows many-to-many by default.
+        conceptual_m2m = self.write(
+            "conceptual_m2m.md",
+            """
+```mermaid
+erDiagram
+  BOOKING }o--o{ PASSENGER : carries
+  BOOKING {
+    string reference_code "PK in legacy notes"
+    date travel_date
+  }
+  PASSENGER {
+    string full_name
+  }
+```
+""",
+        )
+        self.assertEqual(0, self.run_cli("--json", conceptual_m2m).returncode)
+        res_conc_norm = self.run_cli("--json", "--normalized-erd", conceptual_m2m)
+        self.assertEqual(1, res_conc_norm.returncode)
+        self.assertEqual(
+            ["erd_many_to_many"],
+            [f["code"] for f in json.loads(res_conc_norm.stdout)["findings"]],
+        )
+
         good = self.write(
             "good_models.md",
             """
@@ -736,25 +761,25 @@ erDiagram
 ```mermaid
 erDiagram
   %% preflight:allow-entity-name
-  REGULATORY_FILING ||--o{ ISSUER_FILING : applies_to
-  ISSUER ||--o{ ISSUER_FILING : attributed_in
+  INVOICE ||--o{ INVOICE_LINE : contains
+  CUSTOMER ||--o{ INVOICE_LINE : billed_in
   CONVERSION_ATTRIBUTION ||--o{ CUSTOM_LINK : references
-  REGULATORY_FILING["Regulatory Filing"] {
-    string filing_id PK
+  INVOICE["Customer Invoice"] {
+    string invoice_id PK
     list~string~ tags
   }
-  ISSUER_FILING {
-    string filing_id PK,FK
-    string issuer_id PK,FK
+  INVOICE_LINE {
+    string invoice_id PK,FK
+    string customer_id PK,FK
   }
 ```
 
 ```mermaid
 classDiagram
-  class Filing
-  class RegulatoryFiling
-  Filing <|-- RegulatoryFiling
-  RegulatoryFiling *-- Filing
+  class Document
+  class CustomsDeclaration
+  Document <|-- CustomsDeclaration
+  CustomsDeclaration *-- Document
 ```
 """,
         )

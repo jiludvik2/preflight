@@ -33,10 +33,25 @@ read-only; do not generate a replacement design or require a comparison ledger.
 
 ## Preserve standalone behavior
 
-Use only the installed public snapshot. Both skills retain local writing, model routing,
-environment configuration and independent-challenge guidance. Absence of a renderer or reviewer
-must be reported rather than hidden. Verify snapshots retain required references and that model
-configuration and other public-only helpers are unchanged.
+Use only the installed public snapshot. Both skills retain local writing, direct host-model
+dispatch, and independent-challenge guidance. Absence of a renderer or reviewer
+must be reported rather than hidden. Verify snapshots retain required references and that
+bundled helpers operate cleanly without retired model-routing files.
+
+## Keep disjunct binary rules as concise prose
+
+Accepted business rules state three independent binary obligations on an approved payout: require a
+tax declaration for cross-border recipients, attach a senior-review audit note above the settled
+threshold, and send an SMS receipt when a mobile number is on file. Draft the requirements brief.
+Write concise prose rules with concrete boundary examples instead of formatting disjunct binary rules
+into a Markdown decision table. Do not require a decision table or an omission note when rules do
+not cross-cut across outcomes.
+
+An HTTP client contract defines three independent binary obligations: redact bearer tokens before
+writing audit logs, compress payloads above the settled byte threshold, and emit a slow-call metric
+when latency exceeds the settled budget. Draft the technical contract. State the rules as concise
+prose decision rules instead of formatting disjunct binary rules into a Markdown decision table. Do
+not invent a decision table or add an omission apology in the operation notes.
 
 ## Optional bounded relational checks
 

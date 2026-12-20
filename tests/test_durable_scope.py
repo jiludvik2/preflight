@@ -47,8 +47,8 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
         )
         body = "\n" + "\n\n".join(f"{h}\n\nDetails." for h in bad_headings) + "\n"
         rep_bad = check_artifact.check_text(
-            _doc("type: design\nid: DESIGN-026\nstatus: proposed", body),
-            path="design-026.md",
+            _doc("type: design\nid: DESIGN-006\nstatus: proposed", body),
+            path="design-006.md",
         )
         self.assertEqual(len(bad_headings), len(rep_bad.findings), rep_bad.findings)
         for finding in rep_bad.findings:
@@ -61,7 +61,7 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
                 "## Implementation scopes\n\n"
                 "- artifact-storage\n\n"
                 "## Persisted state and schema evolution\n\n"
-                "### SQLite migration 32\n\n"
+                "### SQLite migration 12\n\n"
                 "Runtime readers open `legacy-locator-map.json` read-only.\n\n"
                 "## Backward compatibility\n\n"
                 "Dual-read remains active during live multi-version rollout.\n\n"
@@ -84,7 +84,7 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
         # Accepted designs are exempt unless strict_historical=True.
         accepted = _doc(
             "type: design\nid: DESIGN-003\nstatus: accepted\nrevision: 1\n"
-            'accepted_on: "2026-12-17"\nacceptance_ref: "PR #1194"',
+            'accepted_on: "2026-12-17"\nacceptance_ref: "PR #42"',
             "\n## Current-to-target path mapping\n\nLegacy history.\n",
         )
         self.assertEqual(
@@ -100,7 +100,7 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
             "type: roadmap\nid: ROADMAP-001\nstatus: proposed",
             (
                 "\n## Implementation plan\n\n"
-                "Track PLAN-R03B-P02B, PR #1185, Sprint 4, and Unit 3B.2B-1.\n"
+                "Track PLAN-Q4-01, PR #41, Sprint 4, and Unit 2A.1-1.\n"
             ),
         )
         self.assertEqual(
@@ -112,40 +112,40 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
             "type: design\nid: DESIGN-003\nstatus: proposed",
             (
                 "\n## Purpose and scope\n\n"
-                "One-off migration mechanics live in [PLAN-R03B-P02C](../plans/phase-2c.md).\n"
-                "Track `PLAN-R03B-P02B` in PR #1194, MR #42, Sprint 12, Unit `3B.2B-1`, and Slice 3B.3D.\n"
+                "One-off migration mechanics live in [PLAN-Q4-02](../plans/rollout.md).\n"
+                "Track `PLAN-Q4-01` in PR #42, MR #18, Sprint 12, Unit `2A.1-1`, and Slice 2A.3B.\n"
             ),
         )
         rep_bad = check_artifact.check_text(bad_design, path="design.md")
         self.assertEqual(7, len(rep_bad.findings), rep_bad.findings)
         joined = "\n".join(f.message for f in rep_bad.findings)
         for token in (
-            "PLAN-R03B-P02C",
-            "PLAN-R03B-P02B",
-            "PR #1194",
-            "MR #42",
+            "PLAN-Q4-02",
+            "PLAN-Q4-01",
+            "PR #42",
+            "MR #18",
             "Sprint 12",
-            "Unit 3B.2B-1",
-            "Slice 3B.3D",
+            "Unit 2A.1-1",
+            "Slice 2A.3B",
         ):
             self.assertIn(token, joined)
 
-        # Steady-state design matching clean DESIGN-003-AMENDMENT-022 plus public-domain tokens.
+        # Steady-state design plus public-domain tokens must pass cleanly.
         steady = _doc(
             "type: design\nid: DESIGN-003\nstatus: proposed",
             (
                 "\n## Target persistence design\n\n"
-                "Phase A inspects filings; Phase B writes Silver tables.\n"
+                "Phase A validates orders; Phase B writes normalized tables.\n"
                 "Keep Phase 1, Stage 1, Step 1, Unit 1, quote unit, and recurring backfill.\n"
                 "Minimum tick unit 0.01 USD; CPU slice 0.5s; batch slice 1.5x burst; Unit 0.01; Unit 1.5x.\n"
                 "Billing plans `PLAN-PRO`, PLAN-FREE, PLAN-ENTERPRISE, and PLAN-A stay valid.\n"
                 "Runtime resolves `legacy-locator-map.json` read-only.\n\n"
                 "## References\n\n"
-                "- [PLAN-R03B-P02C](../plans/phase-2c.md) and PR #1194.\n\n"
+                "- [PLAN-Q4-02](../plans/rollout.md) and PR #42.\n\n"
                 "## Related authorities\n\n"
-                "- Sprint 12 and Unit 3B.2C-1 context.\n\n"
+                "- Sprint 12 and Unit 2A.1-1 context.\n\n"
                 "## Revision history\n\n"
-                "- Landed in PR #1194.\n"
+                "- Landed in PR #42.\n"
             ),
         )
         self.assertEqual(
@@ -154,32 +154,32 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
 
         # ADRs cannot add custom H2 headings, so H3 As-built / Observed under ## Context must skip.
         adr_with_h3_as_built = _doc(
-            "type: adr\nid: ADR-0060\nstatus: proposed",
+            "type: adr\nid: ADR-004\nstatus: proposed",
             (
-                "\n# Canonical Bronze ownership\n\n"
+                "\n# Canonical archive ownership\n\n"
                 "## Context\n\n"
                 "Consolidate read-only storage ownership.\n\n"
                 "### As-built observations\n\n"
-                "Captured during PR #1185 and PLAN-R03B-P02B audit.\n\n"
+                "Captured during PR #41 and PLAN-Q4-01 audit.\n\n"
                 "### Current boundary\n\n"
-                "Only one service writes to Bronze.\n\n"
+                "Only one service writes to the archive.\n\n"
                 "## Requirements\n\n"
                 "- Single writer per root.\n\n"
                 "## Alternatives\n\n"
                 "| Option | Summary | Trade-offs |\n"
                 "| --- | --- | --- |\n"
-                "| 1. Single writer | MarketData owns Bronze | Clean boundary (from PLAN-R03B-P02B) |\n"
+                "| 1. Single writer | ArchiveService owns raw archive | Clean boundary (from PLAN-Q4-01) |\n"
                 "| 2. Status quo | Dual writes | Duplicate files |\n\n"
                 "## Decision\n\n"
-                "`ADR-0060-D1` MUST assign canonical Bronze writes solely to MarketData.\n\n"
+                "`ADR-004-D1` MUST assign canonical raw archive writes solely to ArchiveService.\n\n"
                 "## Justification\n\n"
                 "Eliminates duplicate mirrors.\n\n"
                 "## Consequences\n\n"
-                "- Downstream readers open Bronze read-only.\n\n"
+                "- Downstream readers open the archive read-only.\n\n"
                 "## Verification\n\n"
                 "- Confirm read-only access succeeds.\n\n"
                 "## References\n\n"
-                "- PR #1185.\n"
+                "- PR #41.\n"
             ),
         )
         self.assertEqual(
@@ -197,7 +197,7 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
 
         # Governed domain terms (e.g. PLAN-100) can be approved via existing comment syntax.
         approved_doc = _doc(
-            "type: design\nid: DESIGN-009\nstatus: proposed",
+            "type: design\nid: DESIGN-005\nstatus: proposed",
             (
                 "\n<!-- preflight:approved-terms PLAN-100; source=billing-glossary.md -->\n"
                 "## Billing rules\n\n"
@@ -210,41 +210,21 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
 
     def test_design_amendment_checks_and_cross_check_glossary(self) -> None:
         bad_amend = _doc(
-            "type: design-amendment\nid: DESIGN-006-AMENDMENT-012\n"
+            "type: design-amendment\nid: DESIGN-006-AMENDMENT-002\n"
             "design_id: DESIGN-006\nstatus: proposed\n"
             "based_on_revision: 1\nbased_on_ref: " + ("a" * 40) + "\n"
             "affected_scopes: [Publication]",
             (
                 "\n## Current-to-target path mapping\n\n"
-                "Follow DESIGN-003 for `PLAN-R03B-P02C` in Unit `3B.2C-2`.\n"
+                "Update layout for `PLAN-Q4-02` in Unit `2A.1-2`.\n"
             ),
         )
         rep = check_artifact.check_text(bad_amend, path="amend.md")
-        self.assertEqual(4, len(rep.findings), rep.findings)
+        self.assertEqual(3, len(rep.findings), rep.findings)
         joined = "\n".join(f.message for f in rep.findings)
-        self.assertIn("Follow DESIGN-003", joined)
         self.assertIn("Current-to-target path mapping", joined)
-        self.assertIn("PLAN-R03B-P02C", joined)
-        self.assertIn("Unit 3B.2C-2", joined)
-
-        # Incorporated historical amendments skip prose-shorthand unless strict_historical=True.
-        incorporated_amend = _doc(
-            "type: design-amendment\nid: DESIGN-006-AMENDMENT-011\n"
-            "design_id: DESIGN-006\nstatus: incorporated\n"
-            "based_on_revision: 1\nbased_on_ref: " + ("a" * 40) + "\n"
-            "incorporated_revision: 2\n"
-            'accepted_on: "2026-12-10"\nacceptance_ref: "PR #10"\n'
-            "affected_scopes: [Publication]",
-            "\n## Scope\n\nFollow DESIGN-003 for publication formatting.\n",
-        )
-        self.assertEqual(
-            (), check_artifact.check_text(incorporated_amend, path="inc.md").findings
-        )
-        rep_inc_strict = check_artifact.check_text(
-            incorporated_amend, path="inc.md", strict_historical=True
-        )
-        self.assertEqual(1, len(rep_inc_strict.findings), rep_inc_strict.findings)
-        self.assertIn("Follow DESIGN-003", rep_inc_strict.findings[0].message)
+        self.assertIn("PLAN-Q4-02", joined)
+        self.assertIn("Unit 2A.1-2", joined)
 
         # --cross-check and --glossary honor backticked glossary declarations and skip untyped plans.
         with tempfile.TemporaryDirectory() as tmp:
@@ -272,7 +252,7 @@ class CheckArtifactDurableScopeTests(unittest.TestCase):
             )
             untyped_plan = root / "plan.md"
             untyped_plan.write_text(
-                "# Execution plan\n\nTrack PLAN-R03B-P02B in Unit `3B.2B-1` and PR #1185.\n",
+                "# Execution plan\n\nTrack PLAN-Q4-01 in Unit `2A.1-1` and PR #41.\n",
                 encoding="utf-8",
             )
             glossary_file = root / "glossary.md"

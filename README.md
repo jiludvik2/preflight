@@ -74,12 +74,16 @@ present key distinctions and a concise `unreviewed working draft` first to gathe
 It still runs the full three-step independent challenge before writing durable governing files or
 delivering a proposal as ready for acceptance.
 
-Your host needs native independent-agent support and an available configured reviewer model.
-The same model can draft and review in separate contexts. Without a suitable reviewer, the agent
-returns useful work explicitly as unreviewed. Editorial edits, exploration and explanations are
-exempt. Standalone Review and bounded Validate remain read-only and do not recursively delegate.
-Review does not accept a proposal or authorize implementation. See the bounded
-[agent exercise cases](tests/independent-review-cases.md) when verifying this behavior.
+Your host needs native independent-agent support to run a fresh reviewer context.
+The same model can draft and review in separate contexts, using an explicit user-requested model
+if given or the host's default session model (never silently substituting an unavailable requested
+model). Full three-step challenge (with blind source-only framing) is the default; localised
+substantive revisions to an existing accepted document or already-framed proposed draft use a
+one-shot Step 2 challenge. Without a suitable reviewer, the agent returns useful work explicitly as
+unreviewed. Editorial edits, exploration and explanations are exempt. Standalone Review and bounded
+Validate remain read-only and do not recursively delegate. Review does not accept a proposal or
+authorize implementation. See the bounded [agent exercise cases](tests/independent-review-cases.md)
+when verifying this behavior.
 
 ## Start with a short request
 
@@ -120,8 +124,9 @@ Supported views include:
 - Use conceptual class models to explain business concepts, relationships, and relevant cardinalities.
 - Use flowcharts to explain business flows, decisions, handoffs, and unsuccessful outcomes.
 - Use state models to explain event effects that depend on current state.
-- Use DMN-style decision tables to examine conditions, results, overlapping rules, and missing cases.
-  DMN is short for Decision Model and Notation.
+- Use DMN-style decision tables for cross-cutting multi-condition rules where prose rules would hide
+  overlaps, gaps, or precedence (keep simple or disjunct binary rules as concise prose). DMN is short
+  for Decision Model and Notation.
 - Use timelines to explain event order, deadlines, intervals, and material time boundaries.
 - Use responsibility matrices to explain who acts, supplies information, or makes a decision.
 
@@ -140,7 +145,7 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 [design modelling](skills/design-solution/references/models.md) guidance.
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
-when useful; statecharts do not require `pstack` or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
+when useful; statecharts do not require an external statechart skill or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
 (Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, ERDs, class diagrams,
 opaque/placeholder workflow labels, and `--acyclic`.
 When the optional CLI you install on `PATH` is available, namely [`elinvar`](https://github.com/rustborg/elinvar)
@@ -188,10 +193,11 @@ Use the shared [principles](shared/principles.md), [artifact conventions](shared
 conventions where they already govern the work. You can also run
 [shared/check_artifact.py](shared/check_artifact.py) (Python 3.11+ and PyYAML) as an
 optional mechanical check for default Preflight front matter, ADR headings and body purity/atomicity,
-requirement IDs, unlinked prose shorthand, one-off execution/migration headings, transient delivery
-IDs, unapproved placeholder labels, and typed decision tables,
+requirement IDs, one-off execution/migration headings, transient delivery
+IDs, unapproved placeholder labels, and opt-in typed decision tables,
 and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs, supersession
-symmetry and cycles, stale references, requirement coverage, cross-doc approved terms, and repository
+symmetry and cycles, `design-amendment` targets and revisions, adjacent `.draft.md` pair checks,
+stale references, requirement coverage, cross-doc approved terms, and repository
 grounding. Mechanical validity never establishes semantic correctness.
 
 ## Check consistency across representations
@@ -228,8 +234,8 @@ python3 deploy.py install --target "$HOME/.claude/skills" \
 	define-change design-solution
 ```
 
-Project installations and other explicit targets receive self-contained snapshots of the skills,
-shared references, and model presets. Explicit targets matching `~/.agents/skills` or
+Project installations and other explicit targets receive self-contained snapshots of the skills and
+shared references. Explicit targets matching `~/.agents/skills` or
 `$CODEX_HOME/skills` also use links. If `CODEX_HOME` is unset, the latter directory is `~/.codex/skills`.
 Select fewer skill names if you need only part of Preflight.
 
@@ -269,18 +275,6 @@ Substitute `--user` or `--target /path/to/skills` for other destinations. Existi
 up before conversion to links, while isolated snapshot `install`, `reinstall` (preserving local unknown files), and
 `uninstall` replace packages atomically without snapshot backup archives. Read
 `python3 deploy.py --help` for the exact options. Unrelated skills and files are preserved.
-
-## Configure models when you need delegation
-
-For delegated preparation or independent review, follow the
-[model routing guide](shared/model-selection.md) and [model configuration guide](shared/configure-models.md). Configure model selectors supported by your
-runtime, inspect the proposed assignments, and apply only the configuration you intend to use.
-Explicit user assignments take precedence.
-
-The model helpers require PyYAML. Use an existing environment with that dependency or the locked
-development environment. To inspect the configuration commands in the locked environment, run
-`uv run --locked python shared/configure_models.py --help`. Resolving an assignment does not launch
-an agent or switch the current session's model. Serial work can stay in the current session.
 
 ## Consult the underlying methods
 

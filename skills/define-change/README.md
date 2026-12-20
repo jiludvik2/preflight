@@ -110,7 +110,7 @@ The supported views include:
 | What business concepts exist, and how do they relate? | UML-style conceptual class model. |
 | What happens, who acts, and where can work branch or fail? | Business flowchart. |
 | How does an event change behavior according to the current state? | State-transition model. |
-| Which conditions determine a result? | DMN-style decision table with explicit rule-matching behaviour. |
+| Which cross-cutting conditions determine a result? | DMN-style decision table with explicit rule-matching behaviour (keep simple or disjunct binary rules as concise prose). |
 | Which events, intervals, or deadlines affect the result? | Timeline or temporal constraints. |
 | Who performs an activity, supplies information, or makes a decision? | Responsibility matrix. |
 
@@ -120,7 +120,7 @@ precise time constraints can use Markdown. These views explain business meaning;
 require full UML or executable DMN notation.
 
 State models use Mermaid state diagrams and their supported state-machine features. Source
-review, syntax, rendering and viewer checks remain distinct. No pstack or formal checker is required;
+review, syntax, rendering and viewer checks remain distinct. No external statechart skill or formal checker is required;
 when the optional [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational model finder) CLI is
 already on `PATH`, optional bounded relational invariant checks run under
 [model verification guidance](references/models.md#verify-and-report) and fall back cleanly when absent.

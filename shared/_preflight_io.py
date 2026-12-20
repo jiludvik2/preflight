@@ -1,4 +1,4 @@
-"""Shared bounded file/stdin readers, Markdown fence/comment scanners, and safe YAML/atomic-write helpers."""
+"""Shared bounded file/stdin readers, Markdown fence/comment scanners, and YAML error/term helpers."""
 
 from __future__ import annotations
 
@@ -7,18 +7,9 @@ import os
 import re
 import stat
 import sys
-import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
-
-try:
-    import yaml as _yaml_mod
-except ImportError:  # pragma: no cover
-    yaml_mod: ModuleType | None = None
-else:
-    yaml_mod = _yaml_mod
 
 MAX_BYTES = 2 * 1024 * 1024
 
@@ -57,6 +48,7 @@ MERMAID_APPROVED_TERMS_RE = re.compile(
 _HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _LIST_PREFIX_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+\.)\s+(.+)$")
 _DEF_SPLIT_RE = re.compile(r"\s*(?::|\u2014|\u2013| - )\s*")
+_BOLD_LEADIN_RE = re.compile(r"^\*\*([^*\n]+?)(?:\.\*\*|\*\*\.)(?:\s|$)")
 _LEADING_SEC_NUM_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
 _TRAILING_PAREN_RE = re.compile(r"\s*\([^()]*\)\s*$")
 _SENTENCE_BREAK_RE = re.compile(r"[.?!]\s")
@@ -234,25 +226,6 @@ def consume_html_comment(
     return "\n".join(chunks), idx
 
 
-def atomic_write_bytes(target: Path, data: bytes, *, mode: int = 0o600) -> None:
-    """Atomically write and fsync bytes to target via a same-directory temp file."""
-    fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}-", dir=target.parent)
-    temp_path = Path(temp_name)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            fd = -1
-            os.fchmod(stream.fileno(), mode)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_path, target)
-    except Exception:
-        if fd >= 0:
-            os.close(fd)
-        temp_path.unlink(missing_ok=True)
-        raise
-
-
 def yaml_error_summary(error: Exception) -> str:
     """Format a compact line/column location summary for a PyYAML exception."""
     kind = type(error).__name__
@@ -263,47 +236,6 @@ def yaml_error_summary(error: Exception) -> str:
         if isinstance(line, int) and isinstance(column, int):
             return f"{kind} at line {line + 1}, column {column + 1}"
     return kind
-
-
-def load_unique_yaml(
-    text: str, *, path: Path | str, context: str = "YAML"
-) -> dict[str, object]:
-    """Load a top-level YAML mapping while rejecting non-string or duplicate keys."""
-    if yaml_mod is None:
-        raise IoError(f"PyYAML is required to load {context}")
-
-    class UniqueKeyLoader(_yaml_mod.SafeLoader):
-        pass
-
-    def construct_mapping(
-        loader: UniqueKeyLoader, node: _yaml_mod.MappingNode
-    ) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key_node, value_node in node.value:
-            key: object = loader.construct_object(key_node, deep=True)
-            if not isinstance(key, str):
-                raise IoError(
-                    f"mapping key must be a string at line {key_node.start_mark.line + 1}"
-                )
-            if key in result:
-                raise IoError(
-                    f"duplicate YAML key {key!r} at line {key_node.start_mark.line + 1}"
-                )
-            result[key] = loader.construct_object(value_node, deep=True)
-        return result
-
-    UniqueKeyLoader.add_constructor(
-        yaml_mod.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_mapping
-    )
-    try:
-        value: object = yaml_mod.load(text, Loader=UniqueKeyLoader)
-    except yaml_mod.YAMLError as error:
-        raise IoError(
-            f"invalid {context} in {path}: {yaml_error_summary(error)}"
-        ) from error
-    if not isinstance(value, dict):
-        raise IoError(f"{context} must be a mapping: {path}")
-    return {str(k): v for k, v in value.items()}
 
 
 def norm_term(term: str) -> str:
@@ -492,9 +424,17 @@ def extract_line_term_candidates(line: str, *, allow_plain_csv: bool) -> list[st
         body = raw_stripped
     else:
         return []
-    lhs = (
-        _DEF_SPLIT_RE.split(body, maxsplit=1)[0] if _DEF_SPLIT_RE.search(body) else body
-    )
+    if lm is not None and (bm := _BOLD_LEADIN_RE.match(body)):
+        lead = bm.group(1)
+        lhs = (
+            _DEF_SPLIT_RE.split(lead, maxsplit=1)[0]
+            if _DEF_SPLIT_RE.search(lead)
+            else lead
+        )
+    elif _DEF_SPLIT_RE.search(body):
+        lhs = _DEF_SPLIT_RE.split(body, maxsplit=1)[0]
+    else:
+        lhs = body
     return _split_term_list(lhs, unwrap_code=True)
 
 

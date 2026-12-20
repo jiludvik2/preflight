@@ -38,8 +38,10 @@ from _artifact_types import (  # noqa: E402
     read_regular_text,
 )
 from _preflight_io import (  # noqa: E402
+    IoError,
     extract_glossary_terms,
     iter_markdown_outside_fences,
+    read_stdin_text,
 )
 
 _COMMON = frozenset({"type", "status"})
@@ -390,6 +392,17 @@ def _scan_reqs(
     return seen, findings
 
 
+def _parse_pos_int_field(fields: dict[str, ParsedField], key: str) -> int | None:
+    fo = fields.get(key)
+    if fo is None or fo.scalar is None or not fo.scalar.is_int:
+        return None
+    try:
+        val = int(fo.scalar.value)
+    except ValueError:
+        return None
+    return val if val >= 1 else None
+
+
 def _extract_cross_doc(
     report: FileReport,
     fields: dict[str, ParsedField],
@@ -399,7 +412,14 @@ def _extract_cross_doc(
 ) -> CrossArtifactDoc:
     sc = {
         k: (fo.scalar.value, fo.scalar.line)
-        for k in ("id", "based_on_ref")
+        for k in (
+            "id",
+            "based_on_ref",
+            "design_id",
+            "revision",
+            "based_on_revision",
+            "incorporated_revision",
+        )
         if (fo := fields.get(k)) and fo.scalar
     }
     ls: dict[str, tuple[tuple[str, ...], int]] = {}
@@ -427,6 +447,10 @@ def _extract_cross_doc(
         tuple(body_lines),
         field_lines,
         resolved_path,
+        design_id=sc["design_id"][0] if "design_id" in sc else None,
+        revision=_parse_pos_int_field(fields, "revision"),
+        based_on_revision=_parse_pos_int_field(fields, "based_on_revision"),
+        incorporated_revision=_parse_pos_int_field(fields, "incorporated_revision"),
     )
 
 
@@ -471,12 +495,6 @@ def _run_body_checks(
     elif ctx.doc_type == "requirements":
         defined_reqs, req_findings = _scan_reqs(body_lines, ctx.path)
         findings.extend(req_findings)
-        findings.extend(_ab.check_prose_shorthand(body_lines, ctx.path))
-    elif ctx.doc_type == "design" or (
-        ctx.doc_type == "design-amendment"
-        and (ctx.strict_historical or ctx.status == "proposed")
-    ):
-        findings.extend(_ab.check_prose_shorthand(body_lines, ctx.path))
     if ctx.doc_type in _DURABLE_BODY_TYPES:
         findings.extend(
             _ab.check_transient_execution_headings(
@@ -678,6 +696,8 @@ class _ScanCollector:
 def _collect_cross_check_inputs(
     paths: Sequence[Path], *, opts: _AnalyzeOpts
 ) -> tuple[list[FileReport], list[CrossArtifactDoc]]:
+    if any(str(p) == "-" for p in paths):
+        raise InputError("stdin ('-') is not supported with --cross-check")
     collector = _ScanCollector(opts=opts)
     for path in paths:
         try:
@@ -737,6 +757,33 @@ def _emit_output(
     return 0 if ok else 1
 
 
+def _check_single_cli_inputs(
+    paths: Sequence[Path], *, opts: _AnalyzeOpts
+) -> list[FileReport]:
+    stdin_count = sum(1 for p in paths if str(p) == "-")
+    if stdin_count > 1:
+        raise InputError("stdin ('-') may only be passed once")
+    reports: list[FileReport] = []
+    for p in paths:
+        if str(p) == "-":
+            try:
+                text = read_stdin_text()
+            except IoError as error:
+                raise InputError(str(error)) from error
+            reports.append(_analyze_text(text, path="<stdin>", opts=opts)[0])
+        else:
+            reports.append(
+                check_file(
+                    p,
+                    allow_extra_keys=opts.allow_extra_keys,
+                    allow_untyped_markdown=opts.allow_untyped_markdown,
+                    strict_historical=opts.strict_historical,
+                    approved_terms=opts.approved_terms,
+                )
+            )
+    return reports
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -751,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-untyped-markdown",
         action="store_true",
-        help="run body lints on Markdown files without YAML frontmatter",
+        help="allow Markdown files without YAML frontmatter (validating only typed decision-table blocks)",
     )
     parser.add_argument(
         "--strict-historical",
@@ -781,7 +828,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         nargs="+",
         type=Path,
-        help="artifact files or directories",
+        help="artifact files, directories (with --cross-check), or '-' for stdin",
     )
     args = parser.parse_args(argv)
     try:
@@ -802,16 +849,13 @@ def main(argv: list[str] | None = None) -> int:
                 cross_docs, repo_root=args.repo_root
             )
         else:
-            reports = [
-                check_file(
-                    p,
-                    allow_extra_keys=args.allow_extra_keys,
-                    allow_untyped_markdown=args.allow_untyped_markdown,
-                    strict_historical=args.strict_historical,
-                    approved_terms=approved_terms,
-                )
-                for p in args.paths
-            ]
+            opts = _AnalyzeOpts(
+                allow_extra_keys=args.allow_extra_keys,
+                allow_untyped_markdown=args.allow_untyped_markdown,
+                strict_historical=args.strict_historical,
+                approved_terms=approved_terms,
+            )
+            reports = _check_single_cli_inputs(args.paths, opts=opts)
             cross_findings = None
     except InputError as error:
         print(f"error: {error}", file=sys.stderr)

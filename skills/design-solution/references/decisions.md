@@ -1,12 +1,18 @@
 # Architectural decisions
 
-Keep repository ADR locations, IDs, metadata, and lifecycle conventions. Use the required [section structure](#the-whole-adr) for new ADRs and substantive revisions of unaccepted proposals. Report a conflicting governing repository format before drafting instead of departing from either silently. Meaning-preserving edits need no format migration, and accepted ADR history is immutable.
+Keep repository ADR locations, IDs, metadata, and lifecycle conventions. Use the required [section structure](#the-whole-adr) for new ADRs and substantive revisions of unaccepted proposals. Report a conflicting governing repository format before you draft, instead of departing from either silently. Meaning-preserving edits need no format migration, and accepted ADR history is immutable.
 
-Before allocating an ADR ID, state the decision question and credible alternatives. Propose a new ADR sparingly, only when the choice is (1) hard to reverse, (2) surprising without context to a future reader, and (3) a real tradeoff between credible alternatives (unless repository policy, explicit user request, or historical recovery requires one). Group commitments that jointly establish one choice under one ADR, and keep independently decidable choices separate.
+Before you allocate an ADR ID, state the decision question and credible alternatives. Propose a new ADR sparingly, only when three conditions hold (unless repository policy, explicit user request, or historical recovery requires one).
 
-A direct Draft may record an already settled choice without reopening option analysis, and selecting a bundled or hedged option in chat does not exempt a draft from ADR atomicity, non-decision, or exclusion-weakening checks: split independently decidable choices and resolve or reject optional hedges before authoring. For an unsettled choice, frame the question, criteria, credible alternatives, evidence, and tradeoffs, and recommend without accepting. Persist detailed assessments in supporting files linked from the ADR rather than copying them inline.
+1. The choice is hard to reverse.
+2. The choice would surprise a future reader without context.
+3. The choice is a real trade-off between credible alternatives.
 
-Follow [artifact conventions](../../../shared/artifacts.md) for ADR identity and immutability. Revise unaccepted proposals under their existing ID. When replacing an accepted ADR, carry all retained settled commitments into the replacement (without burying design-level side notes in the ADR) or cite a continuing authority; citing the superseded ADR alone does not keep its rules active. ADRs drive designs, never the reverse: do not let a current design constrain an architectural decision, and check accepted ADRs for contradictions and downstream designs for staleness before finishing. Distinguish historical evidence (prototypes, designs considered) from governing dependencies; implementing designs cite the ADR rather than requiring the ADR to list them.
+Group commitments that jointly establish one choice under one ADR. Keep independently decidable choices separate.
+
+A direct Draft may record an already settled choice without reopening option analysis. Selecting a bundled or hedged option in chat does not exempt a draft from ADR atomicity, non-decision, or exclusion-weakening checks. Split independently decidable choices and resolve or reject optional hedges before you author. For an unsettled choice, frame the question, criteria, credible alternatives, evidence, and trade-offs, and recommend without accepting. Persist detailed assessments in supporting files linked from the ADR instead of copying them inline.
+
+Follow [artifact conventions](../../../shared/artifacts.md) for ADR identity and immutability. Revise unaccepted proposals under their existing ID. When you replace an accepted ADR, carry all retained settled commitments into the replacement (without burying design-level side notes in the ADR) or cite a continuing authority. Citing the superseded ADR alone does not keep its rules active. ADRs drive designs, never the reverse. Do not let a current design constrain an architectural decision. Check accepted ADRs for contradictions and downstream designs for staleness before you finish. Distinguish historical evidence (prototypes, designs considered) from governing dependencies. Implementing designs cite the ADR instead of requiring the ADR to list them.
 
 ## Recover an earlier decision
 
@@ -14,23 +20,30 @@ Separate evidence of adoption from evidence of why it happened. Preserve attribu
 
 ## Choose which rules belong in a present proposal
 
-Apply this ownership test when proposing a new or changed governing decision (including a present decision to retain an existing approach):
+Apply this ownership test when you propose a new or changed governing decision, including a present decision to retain an existing approach.
 
 | What a statement decides | Normal owner |
 | --- | --- |
 | Required user-visible outcome | Requirements |
 | Business meaning, identity, grain, or lifecycle meaning | Domain definition |
 | Authority for a named result | ADR, result authority |
-| Component ownership, dependency direction, or trust boundary | ADR, component boundary |
+| Component ownership, dependency direction, or trust boundary | ADR, component boundary (contested, hard-to-reverse choices meeting the three-part admission bar. `ARCH-NNN` owns the complete integrated decomposition map.) |
 | System-wide operating model or architectural consistency guarantee | ADR, operating model |
 | Foundational technology and its role | ADR, technology role |
 | Algorithm, representation, persistence, transition, or recovery mechanism | Technical design |
 | HTTP operation, wire schema, status, error, or compatibility detail | API contract |
 | Delivery order, migration execution, readiness gate, or completion proof | Plan or runbook |
 
-Write one independently assessable obligation per statement and cite existing accepted owners instead of reissuing their rules. Before admitting a rule into `## Decision`, establish its ADR category, selected property and scope, a concrete excluded alternative, why it belongs to the same approval decision, and whether it is new or inherited. If those cannot be established, route the rule to its owner or leave it unresolved.
+Write one independently assessable obligation per statement and cite existing accepted owners instead of reissuing their rules. Before you admit a rule into `## Decision`, establish five facts. State its ADR category, selected property and scope, a concrete excluded alternative, why it belongs to the same approval decision, and whether it is new or inherited. If you cannot establish those facts, route the rule to its owner or leave it unresolved.
 
-Test each admitted rule against the choice. Route a rule to its owner if it can change while the choice, role, scope, and outcome remain intact. Keep a commitment only if omitting it could defeat the architectural outcome while other rules hold, routing replaceable mechanics to design. Apply the same split test to any secondary capability, optional backend, or sub-decision: if it can be rejected, deferred, or redesigned independently, split it into its own ADR with its own `## Alternatives` table and do-nothing baseline. Importance, security, reliability, or change cost alone do not admit a rule into an ADR. On Draft and substantive Revise, record the obligation-routing check briefly in working output or the operation result.
+Test each admitted rule against the choice. Route a rule to its owner if it can change while the choice, role, scope, and outcome remain intact. Keep a commitment only if omitting it could defeat the architectural outcome while other rules hold, and route replaceable mechanics to design. Apply the same split test to any secondary capability, optional backend, or sub-decision. If it can be rejected, deferred, or redesigned independently, split it into its own ADR with its own `## Alternatives` table and do-nothing baseline. Importance, security, reliability, or change cost alone do not admit a rule into an ADR. On Draft and substantive Revise, record the obligation-routing check briefly in working output or the operation result.
+
+## Boundary examples
+
+- Selecting a PDF parser for local conversion can preserve local execution, without deciding admission policy, parser-result fields, or provider ownership.
+- Selecting atomic all-or-nothing publication is an operating-model decision. Staging names, compare-and-swap, checkpoint fields, and retry commands stay in design or execution.
+- Selecting an authentication authority or API versioning strategy can be architectural. Routes, schemas, and error bodies stay in the API contract.
+- Selecting a provider's evidence as authority for a scoped result can be architectural. Exact predicates, unknown handling, and timestamps remain domain or design concerns.
 
 ## The whole ADR
 
@@ -39,7 +52,7 @@ Use these exact eight level-two headings in this order. Keep every section. Subs
 | Heading | Purpose |
 | --- | --- |
 | `## Context` | Explain the problem, scope, existing constraints, and concepts needed to understand the choice. |
-| `## Requirements` | State supported, solution-independent selection criteria. Cite existing requirements rather than redefine them or import nearby workflow policy. |
+| `## Requirements` | State supported, solution-independent selection criteria. Cite existing requirements instead of redefining them or importing nearby workflow policy. |
 | `## Alternatives` | Explain credible options and compare their relevant capabilities, costs, and limitations against the requirements. |
 | `## Decision` | State the proposed or accepted architectural choice, its role, and its scope. |
 | `## Justification` | Explain why the selected option fits the requirements better than the alternatives. Distinguish evidence, assumptions, and unresolved limitations. |
@@ -47,9 +60,9 @@ Use these exact eight level-two headings in this order. Keep every section. Subs
 | `## Verification` | State what observations establish implementation of the admitted decision commitments and when verification is needed. |
 | `## References` | Identify the governing sources and supporting evidence used for the decision. |
 
-`## Alternatives` explains the options and `## Justification` explains the selection. For technology choices, explain what each named option does in this decision; when an option combines libraries, explain their roles and why they form a credible candidate set. A package list alone is neither a comparison nor a justification. Compare what each option actually delivers on tested evidence: do not override a benchmark winner with hypothetical custom code you have not built, and do not mandate a dependency without proving a concrete capability gap over existing tools.
+`## Alternatives` explains the options and `## Justification` explains the selection. For technology choices, explain what each named option does in this decision. When an option combines libraries, explain their roles and why they form a credible candidate set. A package list alone is neither a comparison nor a justification. Compare what each option actually delivers on tested evidence. Do not override a benchmark winner with hypothetical custom code you have not built. Do not mandate a dependency without proving a concrete capability gap over existing tools.
 
-Make a real, self-contained decision in `## Decision`. State what is decided directly in domain or architectural terms, never as amending, narrowing, or refining another ADR or requirement; place cross-ADR modifications, narrowings, supersessions, and downstream impacts strictly in `## Consequences`. Reject future-tense escape clauses pre-authorizing alternative libraries or adapters ("or Y later if needed"). Reject present-tense "optional just-in-case" non-decisions (optional package extras, secondary fallback backends, runtime precedence ladders, or host-dependent modes lacking a concrete failing caller requirement). Weakening an explicit upstream exclusion requires its own dedicated ADR weighed directly against keeping the exclusion intact. If a later check exposes a genuine capability gap, block on it or open a new or superseding ADR. Never copy structure from legacy sibling ADRs without passing `check_artifact.py` on `status: proposed`; start from the minimal atomic skeleton below:
+Make a real, self-contained decision in `## Decision`. State what is decided directly in domain or architectural terms, never as amending, narrowing, or refining another ADR or requirement. Place cross-ADR modifications, narrowings, supersessions, and downstream impacts strictly in `## Consequences`. Reject future-tense escape clauses that pre-authorise alternative libraries or adapters ("or Y later if needed"). Reject present-tense "optional just-in-case" non-decisions (optional package extras, secondary fallback backends, runtime precedence ladders, or host-dependent modes that lack a concrete failing caller requirement). Weakening an explicit upstream exclusion requires its own dedicated ADR weighed directly against keeping the exclusion intact. If a later check exposes a genuine capability gap, block on it or open a new or superseding ADR. Never copy structure from legacy sibling ADRs without passing `check_artifact.py` on `status: proposed`. Start from the minimal atomic skeleton below.
 
 ```markdown
 ---
@@ -81,21 +94,13 @@ status: proposed
 
 For [historical recovery](#recover-an-earlier-decision), retain the headings and state evidence gaps without inventing alternatives or rationale. A settled choice does not need new option analysis merely to fill the sections.
 
-In `## Verification`, state what observation proves each admitted `## Decision` commitment and when checking runs (once, on relevant change, before release, during operation, or at a review interval). Verification must not invent `## Decision` commitments or smuggle removed rules back in; test paths, commands, and owners belong in execution records. For technology choices, verify the technology performs its stated role rather than only checking manifest presence.
+In `## Verification`, state what observation proves each admitted `## Decision` commitment and when checking runs (once, on relevant change, before release, during operation, or at a review interval). Verification must not invent `## Decision` commitments or smuggle removed rules back in. Test paths, commands, and owners belong in execution records. For technology choices, verify that the technology performs its stated role instead of checking only manifest presence.
 
-### Review an ADR
+## Review
 
-Check the eight required headings and their order, then apply the ownership, split, and admission rules above to each section. Trace whether `## Context` and `## Requirements` support `## Alternatives`, whether `## Justification` supports `## Decision` on demonstrated evidence, and whether `## Consequences` and `## Verification` stay within that choice. Flag three primary failures:
+Apply these ADR-specific checks inside Playbook 1 Step 2 (alongside the six probes, where Probe 5 covers single-decision atomicity and sibling contradictions) or directly in Playbook 2.
 
-- **ADR atomicity:** Bundled independently decidable choices or secondary capabilities lacking their own `## Alternatives` and do-nothing baseline, even when picked together in chat.
-- **Non-decisions:** Future-tense escape clauses or present-tense optional "just-in-case" hedges (optional extras, fallback backends, precedence ladders, or host-divergent modes without a failing caller requirement).
-- **Hidden exclusion weakening:** Weakening an explicit upstream exclusion inside a broader ADR.
-
-Also check sibling ADRs for contradictions, verify superseding ADRs retain settled commitments, and flag unsupported criteria, unexplained options, misplaced implementation detail, and stale downstream designs. Bounded Validate checks only the named properties and direct consequences.
-
-## Boundary examples
-
-- Selecting a PDF parser for local conversion can preserve local execution, without deciding admission policy, parser-result fields, or provider ownership.
-- Selecting atomic all-or-nothing publication is an operating-model decision; staging names, compare-and-swap, checkpoint fields, and retry commands stay in design or execution.
-- Selecting an authentication authority or API versioning strategy can be architectural; routes, schemas, and error bodies stay in the API contract.
-- Selecting a provider's evidence as authority for a scoped result can be architectural; exact predicates, unknown handling, and timestamps remain domain or design concerns.
+- **Structure and ownership.** Verify the eight required H2 headings and their exact order. Keep each statement within the ADR's own approval decision, and route replaceable algorithms, schemas, wire details, and rollout or test gates to their owning design, API contract, or execution plan.
+- **Evidence-backed selection.** Trace that `## Context` and `## Requirements` support `## Alternatives`, that `## Justification` supports `## Decision` on demonstrated evidence (not unbuilt hypotheticals), and that `## Consequences` and `## Verification` stay inside the chosen decision.
+- **Non-decisions and exclusion weakening.** Flag future-tense escape clauses and present-tense optional "just-in-case" hedges. Also flag any hidden weakening of an explicit upstream exclusion inside a broader ADR (which requires a dedicated ADR weighed against preserving the exclusion).
+- **Supersession retention.** Verify that superseding ADRs carry forward all continuing settled commitments (or cite a continuing authority) and flag stale downstream designs.

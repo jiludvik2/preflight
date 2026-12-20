@@ -36,18 +36,21 @@ ENFORCEMENT_MATRIX: dict[str, tuple[tuple[str, str], ...]] = {
             "test_durable_scope.py",
             "test_design_amendment_checks_and_cross_check_glossary",
         ),
+        ("test_check_artifact.py", "test_design_amendment_cross_check_targets"),
         ("modelling-consistency-cases.md", "durable-contract two-part split"),
         ("independent-review-cases.md", "caller rewiring"),
     ),
     "P2-1_opaque_id_in_workflows_and_prose": (
         ("test_check_mermaid.py", "test_opaque_id_in_workflow_and_rfc_exemption"),
-        ("test_check_artifact.py", "test_prose_shorthand_governance_id_check"),
+        ("independent-review-cases.md", "opaque internal codes"),
     ),
     "P2-2_underspecified_or_trivial_decision_tables": (
         (
             "test_check_artifact.py",
             "test_typed_decision_table_contract_and_untyped_markdown",
         ),
+        ("modelling-consistency-cases.md", "disjunct binary rules"),
+        ("independent-review-cases.md", "disjunct binary rules"),
     ),
     "P2-3_unapproved_abstract_labels_and_shorthand": (
         (
@@ -61,6 +64,10 @@ ENFORCEMENT_MATRIX: dict[str, tuple[tuple[str, str], ...]] = {
         (
             "test_placeholder_labels.py",
             "test_placeholder_edge_cases_prefix_headings_comments_and_zero",
+        ),
+        (
+            "test_placeholder_labels.py",
+            "test_h3_as_built_exemption_and_accepted_glossary_isolation",
         ),
         (
             "test_check_mermaid.py",

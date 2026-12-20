@@ -6,6 +6,24 @@ Preflight follows [Semantic Versioning](https://semver.org/) (`0.x.y` while pre-
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+### Added
+- Upfront path-routing tables across two playbooks (author or revise, and read-only assessment) plus three lightweight fast paths in `define-change` and `design-solution`, with lazy-loaded references and a single-owner `shared/principles.md`.
+- Tiered independent review: full three-step exchange (with overlapped Step 1 source-only framing) by default, and one-shot Step 2 challenge for localised substantive revisions, using self-contained `shared/independent-review.md#three-step-exchange` and concise artifact-specific `## Review` deltas (reserving grouped coverage tables for standalone Playbook 2 deep audits).
+- Adjacent non-ADR `.draft.md` cross-check pair support (preventing accepted baselines from masking dropped `REQ-*` acceptance references), bold-period glossary lead-in parsing, `tests/test_check_artifact_cross.py`, and negative disjunct-binary-rule exercises in `tests/modelling-consistency-cases.md` and `tests/independent-review-cases.md`.
+- Fragment-aware Markdown anchor validation in `tests/test_package.py` and expanded private-leak guardrails scanning `tests/` as well as package source and skills.
+
+### Changed
+- Aligned functional topology across both skills: separated view selection priority from stage build order, closed co-discovery fold-back loops, broadened the five-trigger upstream return-check contract, tightened `--cross-check --repo-root`/`--glossary` wiring, post-Step-2 re-checks, and lifecycle `--strict-historical` checks, and scoped `shared/writing.md` structural rewrite checks to new durable documents and major rewrites.
+- Refined all active Preflight Markdown documentation and references in UK English for clarity, short active sentences, and consistent terminology.
+- Tightened decision-table triggers across both `models.md` files, `skills/design-solution/SKILL.md`, and `shared/independent-review.md` Probe 4 and Probe 6 so cross-cutting multi-condition rules trigger tables while independent or disjunct binary rules, single-key dispatch, linear guard ladders, and two or three simple rules stay concise prose rules or discriminated unions without an omission note.
+- Hardened `check_artifact.py` (`design-amendment` cross-check targets and revisions, opt-in 3-row typed decision-table checks with orphaned-header detection, H2 and H3 glossary and placeholder scoping) and `check_mermaid.py` (`PK`/`FK`-gated `erd_many_to_many`), and synchronized `pyproject.toml`, `uv.lock`, `skills/*/SKILL.md` (`0.9.0`), `README.md`, and `tests/test_enforcement_matrix.py`.
+
+### Removed
+- Custom YAML model-routing layer (`config/model-roles.default.yaml`, `shared/model-selection.md`, `shared/configure-models.md`, `shared/resolve_model.py`, `shared/configure_models.py`, `tests/test_configure_models.py`, `tests/test_models.py`); hosts now dispatch fresh reviewers on the default/session model or an explicit user-requested model.
+- Brittle `check_prose_shorthand` regex check from `check_artifact.py` (retaining `check_mermaid.py`'s structural `opaque_id_in_workflow` and Reviewer Probe 3).
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

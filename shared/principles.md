@@ -1,56 +1,54 @@
 # Working principles
 
-Preflight establishes what a change must do and how it will work using the smallest set of explanations, decisions, and contracts that lets the next person or agent act correctly.
+Establish what a change must do and how it works using the fewest explanations, decisions, and contracts needed.
 
-## Writing skills
+## Admission and durable scope
 
-When authoring durable governing `Draft` or substantive `Revise` documents (or complete document-shaped proposals ready for acceptance), load the bundled [writing guidance](writing.md) before drafting so prose, diagram nodes, table headers, and lead-ins start in short active sentences with terms defined on first use and no stacked noun strings or invented jargon. Run a structural rewrite check against [writing.md](writing.md) before freezing content for mechanical checks and Step 2 review, eliminating personified dates, tables, or components. Preserve exact domain meanings, IDs, authority, and evidence limits without writing 40-word multi-clause sentences. Skip this pass on read-only `Review`, `Validate`, or brief interactive sketches. It requires no external writing skill.
-
-## Investigate disputed premises
-
-For a consequential disputed factual premise, inspect existing sources and use permitted read-only research tools (no specific provider or helper skill is required; never install a service or disclose private evidence merely to fill a gap). Compare credible explanations, apply [evidence rules](#proof-proportional-to-the-claim), keep unsupported claims unresolved with their dependent conclusions named, and continue independent preparation without inventing facts.
+- **Unproven-feasibility freeze.** When capability feasibility is unproven and no passing baseline prototype exists, do not author durable requirements, ADRs, designs, or persistence contracts. Start from a hypothesis and anchored cases, or prove feasibility in scratch first. Exemptions cover user overrides, as-built recovery, experiment sketches, and revisions narrowing clauses that real-data baseline evidence proved infeasible.
+- **Do not over-trigger.** Answer empirical analysis, parameter sizing, or spike-scoping questions from evidence. Do not run a full contract workflow.
+- **Durable-contract admission and two-part split.** Author or revise a durable brief, design, or amendment only when a lasting outcome, business meaning, component boundary, persisted or wire contract, or mixed-version compatibility invariant survives rollout. Route pure refactoring, storage cleanup, path maps, legacy harvests, cutover checklists, and caller rewiring to an execution plan and pre-code sketch. Challenge once on migration-only or rewiring-only requests, then proceed only on user confirmation.
 
 ## Meaning and authority
 
-Start from the problem, concrete activities, and intended outcome. Inspect governing instructions, requirements, domain definitions, ADRs, designs, contracts, and code. Check status and scope, not just citations, and resolve conflicts by authority rather than recency or convenience.
+Inspect governing sources and code directly. Resolve conflicts by authority, not recency or convenience.
 
-- Keep observed behavior, intended behavior, proposals, and accepted commitments distinct. Code, tests, and reviews never grant product or design acceptance.
-- New governing artifacts and substantive changes require explicit human approval or scoped delegation before acceptance (permission to work autonomously does not delegate acceptance). Keep unapproved work `proposed` while independent preparation continues.
-- Put each obligation in one owning artifact and link instead of copying it: requirements own outcomes, domain definitions own business meaning, ADRs own architectural choices, designs and API contracts own technical behavior, and execution plans own delivery order and proof.
-- Write durable governing documents so they stay valid after the triggering chat and execution plan are archived. Translate prompt and rollout labels into durable domain or technical scope, let YAML front matter own lifecycle metadata instead of echoing it in prose, state each exclusion once in its owning section, and omit out-of-scope mechanics silently rather than adding genre disclaimers.
-- Never invent defaults, thresholds, business decisions, or acceptance evidence to make a document appear complete.
+- Keep observed behaviour, intended behaviour, proposals, and accepted commitments distinct. Code, tests, and reviews never grant acceptance.
+- New governing artifacts and substantive changes need human approval or scoped delegation. Keep unapproved work `proposed`.
+- Give each obligation one owner and link instead of copying. Requirements own outcomes, domain models own meaning, ADRs own architectural choices, designs and APIs own technical behaviour, and plans own delivery and proof.
+- Keep durable documents valid after chats and plans archive. Translate rollout labels into durable scope, let YAML front matter own lifecycle metadata, state exclusions once, and omit out-of-scope mechanics without disclaimers.
+- Never invent defaults, thresholds, business decisions, or acceptance evidence.
+
+## Writing skills
+
+Follow [writing guidance](writing.md). Write prose, diagram labels, table headers, and lead-ins in short active sentences. Define terms on first use. Avoid stacked noun strings, invented jargon, and personified tables, dates, or components. Preserve exact domain terms, IDs, authority, and evidence limits without 40-word sentences. Keep space indentation in YAML and lists. Preserve colon or dash glossary delimiters and exact typed decision-table headers. Finish prose polishing before freezing diagrams and running checkers.
 
 ## Useful explanations
 
-Explain what a concept does, why it exists, who uses it, and what outcome it enables before giving mechanics or schemas. Keep practitioner-recognized generalizations grounded in sources, justify any proposed new term against its closest existing concept, and never coin numbered or lettered placeholders (`Tier 1`, `Bucket A`, `Category 2`) when a concrete name exists. Carry governing terms, source links, and open terminology questions in the handoff record rather than a second glossary; map engineering names explicitly without letting code redefine domain meaning.
+Explain purpose, users, and outcome before schemas or algorithms. Keep practitioner generalisations grounded. Justify new terms against the closest existing concept. Never coin placeholders (`Tier 1`, `Bucket A`, `Category 2`) where a concrete name exists. Carry terms and terminology questions in the handoff instead of a second glossary. Map engineering aliases explicitly without redefining domain meaning.
 
 ## Actions, questions and scope
 
-For each material unresolved finding, state the uncertainty, evidence, affected work, next action, and what settles it. Distinguish confirmed blockers from unverified risks and non-blocking improvements. Investigate repository facts and prepare concrete options with a recommendation before asking the user a decision question. One lead owns coordination; delegated specialists return findings to that lead, and standalone runs report and ask directly.
+For each material unresolved finding, state uncertainty, evidence, affected work, next action, and what settles it. Separate blockers, risks, and non-blocking items. Investigate repository facts and prepare options with a recommendation before asking decisions. One lead coordinates. Specialists report to that lead, and standalone runs report directly. Revisit work only for new evidence, changed inputs, or defects. Add no extra ledgers or review stages.
 
-| Operation | Scope and limits |
-| --- | --- |
-| **Draft or Revise** | Edit only within authorized scope. Identifying an owning artifact does not authorize editing it; return proposed content when writes are unauthorized. |
-| **Review** | Broad read-only professional judgment. Never silently repair, accept, or expand scope. |
-| **Validate** | Bounded read-only check of named properties and directly affected consequences. |
+## Investigate disputed premises
 
-Revisit work only for new evidence, changed inputs, or a concrete defect. Do not create extra ledgers, registries, or review stages beyond the existing operation output.
+For a consequential disputed factual premise, inspect permitted read-only sources for discriminating evidence. No specific research provider is required. Never install tools or disclose private evidence to fill a gap. Keep unsupported claims unresolved and name dependent conclusions.
 
 ## Upstream changes and return checks
 
-When an architectural choice introduces a new external boundary or separate persistent store, check whether new observable failure, retry, or recovery edge cases require updating upstream requirements and acceptance criteria rather than assuming they stay unchanged. When downstream work needs an upstream change, send the active lead the owning artifact, revision, status, needed change, blocked work, and resolution condition. The specialist returns actual content or a proposal, revision and acceptance status, what changed, and remaining uncertainty ("done" is insufficient). Before closing the finding, the originator or lead rechecks the returned content against the stated dependency and governing sources and links the result in the existing task record.
+Return upstream when design exposes boundary, store, retry, or recovery gaps. Also return on translation loss, prohibited-field conflicts, `TechState -> BizState` gaps, falsified 1:1 grain, or missing derivation and degraded-outcome rules. Request changes through the lead with artifact, revision, status, needed change, blocked work, and resolution condition. When the upstream owner returns an update, they must supply actual content, revision, acceptance status, diff, and remaining uncertainty ("done" is insufficient). Recheck affected downstream work before closing.
 
 ## Compare related representations
 
-Run source, model, and contract consistency checks inside the active Draft, Revise, Review, or Validate work (`"Validate consistency"` runs bounded read-only Validate without repairs or a second coordinator):
+Run bounded consistency checks inside Draft, Revise, Review, or Validate (`"Validate consistency"` runs read-only Validate).
 
-1. Establish governing sources, revisions, and accepted, proposed, or as-built status.
-2. Select comparisons around shared subjects, rules, interfaces, or dependencies rather than every pair.
-3. Check agreement within a level and faithful refinement between levels so shared facts never demand incompatible outcomes and technical detail preserves governing constraints.
-4. Trace revealing boundary and exception cases across those relationships. Report exact mismatches, impact, and owning-source corrections with a scoped conclusion (`consistent within examined scope`, `inconsistent`, or `unresolved`).
+1. Establish governing sources, revisions, and status.
+2. Focus on shared subjects, rules, interfaces, and dependencies.
+3. Check within-level agreement and cross-level refinement.
+4. Trace revealing boundary and exception cases. Report mismatches, owning-source fixes, and conclusion (`consistent within examined scope`, `inconsistent`, or `unresolved`).
 
-Reuse valid evidence when governing sources and content are unchanged. Recheck affected claims after edits and preserve required syntax, rendering, and reviewer checks.
+Reuse valid evidence when inputs are unchanged. Recheck after edits.
 
 ## Proof proportional to the claim
 
-Distinguish code (implemented logic), test source (defined checks), retained output (historical observations; a later rerun never proves an unrecorded run), and approved documents (intended behavior). Record inspected revisions, local changes, coverage, and limits. When code contradicts an approved source, report the discrepancy instead of rewriting the approved source to match code. Check deliverables against governing meaning, terminology, and a representative scenario. Review, acceptance, and implementation authority remain distinct.
+Distinguish code, test source, retained output, and approved documents. Record inspected revisions, coverage, and limits. Report code-and-document contradictions instead of rewriting approved documents to match code.
