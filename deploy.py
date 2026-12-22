@@ -177,7 +177,6 @@ def _source_paths(spec: SkillSpec) -> set[str]:
         for e in (SOURCE_ROOT / "shared").rglob("*")
         if e.is_file() and "__pycache__" not in e.parts and e.suffix != ".pyc"
     )
-    paths.add("references/_shared/model-roles.default.yaml")
     return paths
 
 
@@ -186,10 +185,6 @@ def _check_source_spec(spec: SkillSpec) -> None:
     _check_ancestors(spec.source, label=f"source {spec.name}")
     _check_tree(spec.source, label=f"source {spec.name}")
     _check_tree(SOURCE_ROOT / "shared", label="source shared guidance")
-    cfg = SOURCE_ROOT / "config" / "model-roles.default.yaml"
-    _check_ancestors(cfg, label="default model configuration")
-    if not cfg.is_file():
-        fail(f"default model configuration is missing: {cfg}")
     try:
         fm = (spec.source / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
     except (OSError, UnicodeDecodeError, IndexError):
@@ -245,18 +240,11 @@ def _stage_package(spec: SkillSpec, target: Target, pkg_id: str) -> Path:
         ignore=ignore,
         dirs_exist_ok=True,
     )
-    shutil.copy2(
-        SOURCE_ROOT / "config" / "model-roles.default.yaml",
-        shared_dst / "model-roles.default.yaml",
-    )
     for md in staged.rglob("*.md"):
         text = (
             md.read_text(encoding="utf-8")
             .replace("](../../shared/", "](references/_shared/")
             .replace("](../../../shared/", "](_shared/")
-            .replace(
-                "](../config/model-roles.default.yaml)", "](model-roles.default.yaml)"
-            )
         )
         md.write_text(text, encoding="utf-8")
     managed = sorted(

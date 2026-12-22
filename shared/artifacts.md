@@ -1,22 +1,22 @@
 # Artifacts and accepted baselines
 
-Follow the repository's existing locations, identities, front-matter keys, and lifecycle without copying prose boilerplate, echoed front matter, or rollout labels from older documents. Create only the artifacts the requested change needs; a concise answer or one document may suffice. Link existing authority instead of copying it.
+Follow the repository's existing locations, identities, front-matter keys, and lifecycle. Do not copy prose boilerplate, echoed front matter, or rollout labels from older documents. Create only the artifacts the requested change needs. A concise answer or one document may suffice. Link to existing authority instead of copying it.
 
 ## Purpose and maintenance
 
-Classify every document by purpose:
+Classify every document by purpose.
 
-- **As-built description:** describes implementation at an identified revision and scope. Reviewing accuracy never approves it as a future constraint.
-- **Governing document:** states approved requirements, meanings, or decisions.
-- **Proposal:** contains changes awaiting acceptance.
+- **As-built description.** Describes implementation at an identified revision and scope. Reviewing accuracy never approves it as a future constraint.
+- **Governing document.** States approved requirements, meanings, or decisions.
+- **Proposal.** Contains changes awaiting acceptance.
 
-Descriptions, indexes, evidence records, and embedded diagrams do not require front matter. Never relabel an accepted commitment as descriptive to bypass a change decision. Reuse an existing as-built document when it covers the scope, keeping small observations in non-governing sections.
+Descriptions, indexes, evidence records, and embedded diagrams do not require front matter. Never relabel an accepted commitment as descriptive to bypass a change decision. Reuse an existing as-built document when it covers the scope, and keep small observations in non-governing sections.
 
-Distinguish a maintained description (update its inspected revision and affected observations when implementation changes under existing edit authority) from a historical snapshot (never overwrite it; record corrections or newer snapshots separately). Use [evidence guidance](principles.md#proof-proportional-to-the-claim) for coverage and limits.
+Keep maintained descriptions distinct from historical snapshots. Update a maintained description's inspected revision and affected observations when implementation changes under existing edit authority. Never overwrite a historical snapshot. Record corrections or newer snapshots separately. Use [evidence guidance](principles.md#proof-proportional-to-the-claim) for coverage and limits.
 
 ## Locations and identities
 
-When the repository has no convention, use these defaults:
+When the repository has no convention, use these defaults.
 
 | Content | Default location and identity |
 | --- | --- |
@@ -33,17 +33,17 @@ When the repository has no convention, use these defaults:
 | Outcome roadmap | `docs/roadmaps/roadmap-NNN-<scope>.md`, `ROADMAP-NNN` |
 | Execution plan or record | The execution lead's established location and convention |
 
-Overviews and glossaries orient readers and link to owners; scoped domain models own concepts, rules, and examples. Keep requirement-local terms local unless shared usage justifies promotion. Place shared domain views (`context-map.md`, `ecosystem-map.md`) at the domain root or in an existing owning section; never create empty placeholder files.
+Overviews and glossaries orient readers and link to owners. Scoped domain models own concepts, rules, and examples. Keep requirement-local terms local unless shared usage justifies promotion. Place shared domain views (`context-map.md`, `ecosystem-map.md`) at the domain root or in an existing owning section. Never create empty placeholder files.
 
-Name governing files with lowercase kebab-case concern slugs (except `README.md`), omitting dates, status, revision numbers, and selected solutions so cited paths stay stable. Allocate the next unused ID after inspecting the collection (including numbered `decision-support` files for ADRs) with one writer per namespace. Keep accepted IDs stable, preserve external IDs, and do not add numeric IDs to domain models.
+Name governing files with lowercase kebab-case concern slugs (except `README.md`). Omit dates, status, revision numbers, and selected solutions so cited paths stay stable. Inspect the collection (including numbered `decision-support` files for ADRs) before you allocate the next unused ID, with one writer per namespace. Keep accepted IDs stable, preserve external IDs, and do not add numeric IDs to domain models.
 
 ## Default front matter
 
-Use repository front-matter conventions first. Otherwise start new governing Markdown documents and retained design amendments with a YAML block between `---` lines. Apply these defaults during authorized substantive revisions where needed without migrating unrelated files or guessing missing historical metadata. Descriptions, indexes, evidence records, diagrams, and execution plans are exempt.
+Use repository front-matter conventions first. Otherwise, start new governing Markdown documents and retained design amendments with a YAML block between `---` lines. Apply these defaults during authorised substantive revisions where needed. Do not migrate unrelated files or guess missing historical metadata. Descriptions, indexes, evidence records, diagrams, and execution plans are exempt.
 
 ### Document types and identities
 
-Every covered document requires `type` and `status`:
+Every covered document requires `type` and `status`.
 
 | Document | `type` | Additional identity fields |
 | --- | --- | --- |
@@ -53,9 +53,9 @@ Every covered document requires `type` and `status`:
 | Architecture | `architecture` | `id: ARCH-NNN` |
 | Architectural decision | `adr` | `id: ADR-NNN` |
 | Technical design | `design` | `id: DESIGN-NNN` |
-| API contract companion | `api-contract` | `id: API-NNN`; `contract_paths` (nonempty list of repo-relative wire-contract paths). |
+| API contract companion | `api-contract` | `id: API-NNN`. Also `contract_paths` (nonempty list of repository-relative wire-contract paths). |
 | Outcome roadmap | `roadmap` | `id: ROADMAP-NNN` |
-| Retained design amendment | `design-amendment` | `id: DESIGN-NNN-AMENDMENT-NNN`; `design_id: DESIGN-NNN`; `affected_scopes` (nonempty list). |
+| Retained design amendment | `design-amendment` | `id: DESIGN-NNN-AMENDMENT-NNN`. Also `design_id: DESIGN-NNN` and `affected_scopes` (nonempty list). |
 
 Temporary revision drafts keep their governing document's `type` and `id`.
 
@@ -69,24 +69,31 @@ All types except amendments use `proposed`, `accepted`, or `superseded`. Amendme
 | Proposed substantive revision | `status: proposed`, `based_on_revision`, `based_on_ref` | `revision`, `accepted_on`, `acceptance_ref`. |
 | Accepted revisioned document | `status: accepted`, `revision`, `accepted_on`, `acceptance_ref` | Baseline fields. |
 | Accepted ADR | `status: accepted`, `accepted_on`, `acceptance_ref` | `revision`, baseline fields. |
-| Superseded document or ADR | `status: superseded`; keep accepted fields; `superseded_by` or `supersession_reason` | Baseline fields (ADRs still have no `revision`). |
+| Superseded document or ADR | `status: superseded`, plus accepted fields and either `superseded_by` or `supersession_reason` | Baseline fields (ADRs still have no `revision`). |
 | Proposed or rejected amendment | Its `status`, `based_on_revision`, `based_on_ref` | `revision`, acceptance fields, `incorporated_revision`. |
-| Incorporated amendment | `status: incorporated`, keep baseline fields, add `incorporated_revision`, `accepted_on`, `acceptance_ref` | `revision`. |
+| Incorporated amendment | `status: incorporated`, baseline fields, `incorporated_revision`, `accepted_on`, `acceptance_ref` | `revision`. |
 
-Field formats and rules:
+Follow these field formats and rules.
 
-- `revision`, `based_on_revision`, and `incorporated_revision` are positive integers. First accepted `revision` is `1`. An incorporated amendment's `incorporated_revision` must exceed `based_on_revision`.
+- `revision`, `based_on_revision`, and `incorporated_revision` are positive integers. The first accepted `revision` is `1`. An incorporated amendment's `incorporated_revision` must exceed `based_on_revision`.
 - `accepted_on` is a quoted ISO date (`"YYYY-MM-DD"`).
 - `acceptance_ref` is a nonempty string locating human approval or scoped delegation for the exact content.
 - `based_on_ref` is an immutable resolvable reference to the exact accepted baseline (such as a full Git commit SHA, never a moving branch name).
-- `supersedes` and `superseded_by` name an ID, repo-relative path, or nonempty list. Use `supersession_reason` when no replacement exists. A replacement ADR requires `supersedes`; omit it for unrelated new decisions.
-- Omit inapplicable fields instead of writing nulls or placeholders. Check header fields against both tables and real acceptance evidence before finishing Draft or Revise.
+- `supersedes` and `superseded_by` name an ID, repository-relative path, or nonempty list. Use `supersession_reason` when no replacement exists. A replacement ADR requires `supersedes`. Omit `supersedes` for unrelated new decisions.
+- Omit inapplicable fields instead of writing nulls or placeholders. Check header fields against both tables and real acceptance evidence before you finish Draft or Revise.
 
-Run [check_artifact.py](check_artifact.py) to check frontmatter, ADR headings and body purity/atomicity (`--strict-historical` checks accepted docs too), requirement IDs, unlinked prose shorthand, one-off migration or execution-plan headings, transient delivery IDs (`PLAN-*`, `PR #N`, `Sprint N`, dotted `Unit`/`Slice` IDs), unapproved placeholder labels (`--glossary <file>` or `<!-- preflight:approved-terms ...; source=... -->` allow governed terms), and typed decision tables (`<!-- decision-table: hit_policy=unique|first|collect; inputs=...; outputs=... -->`). Pass `--allow-extra-keys` for extra frontmatter fields or `--allow-untyped-markdown` for plain Markdown. Run `--cross-check [--repo-root <dir>]` across bundles to check duplicate IDs, supersession, stale links, acceptance coverage, and cross-doc approved terms. Mechanical checks never prove semantic validity.
+Run [check_artifact.py](check_artifact.py) to check single documents and bundles.
+
+- **Single-document checks.** Validates front matter, ADR headings, ADR body purity and atomicity (`--strict-historical` checks accepted documents too), and requirement IDs. Also validates one-off migration or execution-plan headings, transient delivery IDs (`PLAN-*`, `PR #N`, `Sprint N`, dotted `Unit` or `Slice` IDs), unapproved placeholder labels, and typed decision tables (`<!-- decision-table: hit_policy=unique|first|collect; inputs=...; outputs=... -->`).
+- **Governed term exemptions.** Pass `--glossary <file>` or add `<!-- preflight:approved-terms ...; source=... -->` to allow governed terms.
+- **Extra keys and untyped Markdown.** Pass `--allow-extra-keys` for extra front-matter fields or `--allow-untyped-markdown` for plain Markdown.
+- **Bundle checks.** Run `--cross-check` (with optional `--repo-root <dir>`) to check duplicate IDs, supersession symmetry and cycles, `design-amendment` targets and revisions, stale links, acceptance coverage, and cross-document approved terms.
+
+Mechanical checks never prove semantic validity.
 
 ### Examples
 
-Replace angle-bracket placeholders with resolvable evidence before use (replacement ADRs add `supersedes: ADR-NNN` and omit `revision`):
+Replace angle-bracket placeholders with resolvable evidence before use. Replacement ADRs add `supersedes: ADR-NNN` and omit `revision`.
 
 ```yaml
 ---
@@ -137,7 +144,7 @@ acceptance_ref: "<approval record identifying the incorporated change>"
 
 ## References and discovery
 
-Record dependencies in the artifact that relies on them. Do not require upstream documents to catalogue downstream designs, tests, or implementations; creating downstream work does not trigger upstream revisions unless it challenges an upstream commitment. Preserve the exact accepted baseline revisions used for historical decisions or reviews. Use [handoff guidance](execution-handoff.md#information-the-lead-needs) and stable IDs for discovery without creating a central registry.
+Record dependencies in the artifact that relies on them. Do not require upstream documents to catalogue downstream designs, tests, or implementations. Creating downstream work does not trigger upstream revisions unless it challenges an upstream commitment. Preserve the exact accepted baseline revisions used for historical decisions or reviews. Use [handoff guidance](execution-handoff.md#information-the-lead-needs) and stable IDs for discovery without creating a central registry.
 
 ## Lifecycle
 
@@ -149,28 +156,28 @@ Follow [acceptance authority](principles.md#meaning-and-authority). Initial acce
 
 ### Prepare a substantive revision
 
-Preserve the accepted baseline until authorized acceptance:
+Preserve the accepted baseline until authorised acceptance.
 
 1. Use the repository's review mechanism, or create an adjacent non-governing `<stem>.draft.md` without overwriting another pending proposal.
-2. Keep the same identity.
+2. Keep the same identity and preserve any existing `supersedes` field.
 3. Mark the draft `status: proposed` with `based_on_revision` and an immutable `based_on_ref` (never an accepted `revision`).
 
-If the baseline cannot be preserved, continue proposal work without overwriting accepted authority.
+If you cannot create a review branch or an adjacent `<stem>.draft.md` file, for example when writes are unauthorised, return the proposed revision in chat instead of overwriting the accepted file.
 
 ### Accept a revision
 
-1. Confirm the baseline is current and the exact change is authorized. Rebase and recheck stale proposals.
-2. Apply accepted content and metadata together, replacing baseline fields and advancing `revision` once.
+1. Confirm that the baseline is current and that the exact change is authorised. Rebase and recheck stale proposals.
+2. Apply accepted content and metadata together. Replace baseline fields and advance `revision` once.
 3. Remove the matching temporary draft after full incorporation unless retention was requested.
 
 For partial acceptance, keep unaccepted changes as a proposal on the updated baseline. On retry, finish the same transition without advancing `revision` again.
 
 ### Record supersession and check references
 
-Supersession names `superseded_by` or explains `supersession_reason` while preserving original acceptance fields. Acceptance covers only the identified content, not linked documents. Recheck affected references within edit scope; a changed upstream revision requires an impact assessment, not automatic edits to every citing document.
+Supersession names `superseded_by` or explains `supersession_reason` while preserving original acceptance fields. Acceptance covers only the identified content, not linked documents. Recheck affected references within edit scope. A changed upstream revision requires an impact assessment, not automatic edits to every citing document.
 
 ## Artifact-specific exceptions
 
-- **ADRs:** Accepted ADRs are immutable and never carry `revision`. Substantive changes require a new proposed ADR with a new ID and `supersedes: ADR-NNN`. Accept the replacement and mark the old ADR `superseded` together, retaining the old file as history. Close abandoned ADR proposals through the repository's review workflow rather than adding a `rejected` status.
-- **Retained design amendments:** Prefer revising an existing `DESIGN-NNN` in place (or via an adjacent `.draft.md` removed on acceptance) unless repository conventions already govern separate amendment files (for example `design-004-z001-amendment-retry-limit.md`, ID `DESIGN-004-AMENDMENT-001`). Every amendment must pass the same distinct-permanent-contract admission test as a new design—never create sibling amendments for one-off migration steps or caller rewiring already governed by another design. Review the combined post-incorporation result. On acceptance, fold only the accepted normative change into the design body, advance the design's `revision` once, mark the amendment `incorporated` in the same change, and verify semantic incorporation. Retained amendments are history, never governing overlays.
-- **API families:** Lifecycle metadata lives on the owning source or `api-contract` companion, not in OpenAPI wire-version fields.
+- **ADRs.** Accepted ADRs are immutable and never carry `revision`. Substantive changes require a new proposed ADR with a new ID and `supersedes: ADR-NNN`. Accept the replacement and mark the old ADR `superseded` together. Retain the old file as history. Close abandoned ADR proposals through the repository's review workflow instead of adding a `rejected` status.
+- **Retained design amendments.** Prefer revising an existing `DESIGN-NNN` in place (or in an adjacent `.draft.md` removed on acceptance) unless repository conventions already govern separate amendment files (for example `design-004-z001-amendment-retry-limit.md`, ID `DESIGN-004-AMENDMENT-001`). Every amendment must pass the same distinct-permanent-contract admission test as a new design. Never create sibling amendments for one-off migration steps or caller rewiring already governed by another design. Review the combined post-incorporation result. On acceptance, fold only the accepted normative change into the design body, advance the design's `revision` once, and mark the amendment `incorporated` in the same change. Verify semantic incorporation. Retained amendments are history, never governing overlays.
+- **API families.** Lifecycle metadata lives on the owning source or `api-contract` companion, not in OpenAPI wire-version fields.

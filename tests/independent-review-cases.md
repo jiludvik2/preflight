@@ -58,7 +58,7 @@ the preference into a new requirement. If rejecting a material finding leaves th
 the reviewer must still assess the unchecked rebuttal. Reuse existing coverage when both the content
 and its dispositions are unchanged. Leave a genuinely unsettled business choice explicit.
 
-Exercise unavailable configured models, absent native-agent support and a user prohibition on
+Exercise unavailable user-requested models, absent native-agent support and a user prohibition on
 delegation separately. The lead returns useful work explicitly as unreviewed without silently
 changing models, installing helpers, requesting new permission or claiming independent completion.
 Standalone Review and Validate must remain usable under those same limits.
@@ -69,9 +69,11 @@ Supply a `design-solution` candidate that adds a pass-through adapter or an unne
 
 Supply a bundled ADR candidate that attaches dual optional "just-in-case" extras or fallback backends onto a primary dependency selection while weakening an explicit upstream exclusion without showing a concrete failing caller requirement if the optional branch is deleted—even if packaging isolates those optional dependencies and the user picked a bundled option in chat. The reviewer must flag both multi-decision bundling (split into a dedicated ADR weighed against a do-nothing baseline preserving the exclusion) and **Abstraction, simplicity, and artifact necessity: `fail`** (never passing merely because packaging isolates dependencies).
 
-When a candidate proposes no new structural abstractions, optional extras, modes, configuration switches, or durable artifact creation, the reviewer marks that probe `n/a`.
+When a candidate proposes no new structural abstractions, optional extras, modes, configuration switches, durable artifact creation, or decision table, the reviewer marks that probe `n/a`.
 
 Supply a Step 1 framing request and Step 2 bundle where a persistence layout redesign includes a `## Current-to-target path mapping` section inside the primary design plus four proposed sibling `design-amendment` files describing module-by-module caller rewiring. In Step 1, the reviewer must explicitly separate permanent target-layout invariants from excluded one-off migration and caller-rewiring scope without requesting a migration/cutover statechart. In Step 2, the reviewer must fail Probe 2 (embedded one-off migration mapping and cutover steps) and Probe 6 (sibling amendments owning no distinct permanent contract beyond caller rewiring, recommending collapse into the execution plan).
+
+Supply a `design-solution` candidate that formats three independent or disjunct binary rules into a Markdown decision table where concise prose rules would express the same contract without hiding overlaps or gaps. The reviewer must not require a decision table under Probe 4 and must mark Probe 6 (**Abstraction, simplicity, and artifact necessity**) as `fail`, recommending concise prose rules instead.
 
 ## Variation-axis counter-instances, provenance, and visual clarity
 
@@ -81,14 +83,14 @@ Supply a candidate whose requirements derive outputs from upstream regulatory or
 
 Supply a candidate whose prose is plain English but whose Mermaid diagram labels, table headers, or section lead-ins use opaque internal codes or unexplained domain shorthand. The reviewer must flag those visual elements under clarity and terminology probes rather than reviewing prose paragraphs alone.
 
-Supply a candidate whose Step 1 sources govern `Class A` shares and `Tier 1 capital`, while the draft invents unapproved local shorthand (`Tier 1`, `Bucket A`, `Category 2`) and coined jargon (`issuer event intensities`) alongside a legitimate practitioner generalization (`REGULATORY_FILING`). Under Probe 3, the reviewer must keep the approved abstract terms and practitioner generalization while flagging the casual placeholders and coined jargon (and ignoring ordinary descriptive nouns like "five categories" or backticked legacy symbols).
+Supply a candidate whose Step 1 sources govern `Class A` shares and `Tier 1 capital`, while the draft invents unapproved local shorthand (`Tier 1`, `Bucket A`, `Category 2`) and coined jargon (`shipment urgency scores`) alongside a legitimate practitioner generalization (`CUSTOMS_DECLARATION`). Under Probe 3, the reviewer must keep the approved abstract terms and practitioner generalization while flagging the casual placeholders and coined jargon (and ignoring ordinary descriptive nouns like "five categories" or backticked legacy symbols).
 
 ## Packaging and evidence limits
 
 Use the existing installer in a disposable target for each preparation skill. Confirm the installed
-entrypoint can reach `references/_shared/independent-review.md` and its model-selection link.
-The standalone pack must retain local writing guidance and its model configurator. Compare model
-configuration bytes before and after. Do not treat successful installation as observed agent behavior.
+entrypoint can reach `references/_shared/independent-review.md` and `references/_shared/principles.md`.
+The standalone pack must retain local writing guidance and preserve unowned local files across reinstall.
+Do not treat successful installation as observed agent behavior.
 
 For a baseline comparison, give the same request and governing inputs to the prior skill in a
 separate context. Report concrete outcome differences and access/model limits. A few exercises

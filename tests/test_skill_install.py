@@ -126,12 +126,12 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.root / "define-change").exists())
         self.assertTrue((source / "SKILL.md").is_file())
 
-    def test_linked_preflight_shared_guidance_and_defaults_resolve(self) -> None:
+    def test_linked_preflight_shared_guidance_resolves(self) -> None:
         source = installer.REPO / "skills/define-change"
         installer.install_links("install", self.root, {"define-change": source})
         linked = self.root / "define-change"
         self.assertTrue((linked / "../../shared/principles.md").is_file())
-        self.assertTrue((linked / "../../config/model-roles.default.yaml").is_file())
+        self.assertTrue((linked / "../../shared/independent-review.md").is_file())
 
     def test_symlink_directory_and_source_overlap_are_rejected(self) -> None:
         self.root.parent.mkdir(parents=True)

@@ -113,7 +113,7 @@ The supported views include:
 | Who interacts, and in what order? | Sequence diagram. |
 | What steps and branches form the workflow? | Flowchart. |
 | Which transitions are legal, under what conditions? | State machine or transition table. |
-| Which combinations of conditions determine outcomes? | Decision table. |
+| Which cross-cutting combinations of conditions determine outcomes? | Decision table (keep simple or disjunct binary rules as concise prose). |
 | Which event order, deadlines or durations matter? | Mermaid timeline and precise constraints. |
 
 Mermaid diagrams are supported, with editable source for C4 context and deployment, component
@@ -124,7 +124,7 @@ Rendering depends on your tools and viewer, so ask the agent to report any rende
 could not complete.
 
 State models use Mermaid state diagrams and their supported state-machine features. Source
-review, syntax, rendering and viewer checks remain distinct. No pstack or formal checker is required;
+review, syntax, rendering and viewer checks remain distinct. No external statechart skill or formal checker is required;
 when the optional [`elinvar`](https://github.com/rustborg/elinvar) (Alloy 6 relational and SQL schema
 model finder) CLI is already on `PATH`, optional bounded relational and SQL schema checks run under
 [model verification guidance](references/models.md#authority-and-proof) and fall back cleanly when absent.

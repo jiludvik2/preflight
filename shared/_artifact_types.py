@@ -126,6 +126,10 @@ class CrossArtifactDoc:
     body_lines: tuple[tuple[int, str], ...] = ()
     field_lines: dict[str, int] = field(default_factory=dict)
     resolved_path: Path | None = None
+    design_id: str | None = None
+    revision: int | None = None
+    based_on_revision: int | None = None
+    incorporated_revision: int | None = None
 
 
 @dataclass(frozen=True)

@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -17,31 +18,168 @@ sys.path.insert(0, str(ROOT))
 import deploy as deploy_mod  # noqa: E402
 
 LINK = re.compile(r"\]\(([^)]+)\)")
+INLINE_CODE = re.compile(r"`[^`\n]+`")
+HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+HTML_ANCHOR_RE = re.compile(r"""(?:^|\s)(?:id|name)\s*=\s*["']([^"']+)["']""")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+FORBIDDEN_EXACT = (
+    "pstack",
+    "preflight-execution",
+    "deliver-outcome",
+    "agentic-skills",
+    "formal-verify",
+    "render-mermaid",
+    "technical-writing",
+    "unslop",
+    "tinyfish",
+    "/Users/",
+    "--emit-smt2",
+    "relational-and-numeric-model-checks",
+    "check_decision_table.py",
+    "deterministic-decision-table",
+    "model-roles.default.yaml",
+    "resolve_model.py",
+    "configure_models.py",
+    "model-selection.md",
+    "configure-models.md",
+    "pstack-integration.md",
+)
+FORBIDDEN_WORD_EXACT = (r"\bz3\b", r"\bZ3\b")
+PRIVATE_CONSUMER_LEAKS = (
+    "llm-quant-factory",
+    "MarketData",
+    "EcbDailyFx",
+    "PLAN-R03",
+    "TAKEOVER_OFFEROR",
+    "issuer event intensities",
+    "FCA Listing",
+    "register signals",
+    "register outputs",
+    "Bronze",
+    "Silver tables",
+)
+
+
+def _markdown_prose_lines(text: str) -> list[str]:
+    lines: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        if fence_char:
+            m_close = FENCE_RE.match(line)
+            if (
+                m_close
+                and m_close.group(1)[0] == fence_char
+                and len(m_close.group(1)) >= fence_len
+                and line.strip() == m_close.group(1)
+            ):
+                fence_char = ""
+                fence_len = 0
+            continue
+        m_open = FENCE_RE.match(line)
+        if m_open:
+            marker = m_open.group(1)
+            info = line[m_open.end() :]
+            if marker[0] == "`" and "`" in info:
+                lines.append(line)
+                continue
+            fence_char = marker[0]
+            fence_len = len(marker)
+            continue
+        lines.append(line)
+    return lines
+
+
+def _heading_slug(raw: str) -> str:
+    heading = re.sub(r"!?\[([^]]*)\]\([^)]*\)", r"\1", raw.strip())
+    heading = re.sub(r"!?\[([^]]*)\]\[[^]]*\]", r"\1", heading)
+    heading = html.unescape(re.sub(r"<[^>]*>", "", heading)).lower()
+    return re.sub(r"[^\w\- ]", "", heading).replace(" ", "-")
+
+
+def _markdown_anchors(text: str) -> set[str]:
+    found: set[str] = set()
+    counts: dict[str, int] = {}
+    for line in _markdown_prose_lines(text):
+        if m_head := HEADING_RE.match(line):
+            base = _heading_slug(m_head.group(1))
+            if base:
+                idx = counts.get(base, 0)
+                found.add(base if idx == 0 else f"{base}-{idx}")
+                counts[base] = idx + 1
+        for m_id in HTML_ANCHOR_RE.finditer(INLINE_CODE.sub(" ", line)):
+            found.add(m_id.group(1))
+    return found
 
 
 class PackageTests(unittest.TestCase):
     def assert_local_links(self, content_root: Path, boundary: Path) -> None:
+        anchor_cache: dict[Path, set[str]] = {}
         for document in content_root.rglob("*.md"):
-            for link in LINK.findall(document.read_text()):
-                if "://" in link or link.startswith("#"):
+            raw_text = document.read_text(encoding="utf-8")
+            prose = "\n".join(
+                INLINE_CODE.sub(" ", line) for line in _markdown_prose_lines(raw_text)
+            )
+            for link in LINK.findall(prose):
+                if "://" in link or link.startswith(("mailto:", "tel:")):
                     continue
-                destination = (document.parent / link.split("#", 1)[0]).resolve()
+                path_part, _, fragment = link.partition("#")
+                destination = (
+                    (document.parent / path_part).resolve()
+                    if path_part
+                    else document.resolve()
+                )
                 with self.subTest(document=document, link=link):
                     self.assertTrue(destination.is_relative_to(boundary.resolve()))
                     self.assertTrue(destination.is_file(), str(destination))
+                    if fragment and destination.suffix.lower() == ".md":
+                        if destination not in anchor_cache:
+                            anchor_cache[destination] = _markdown_anchors(
+                                destination.read_text(encoding="utf-8")
+                            )
+                        self.assertIn(
+                            fragment,
+                            anchor_cache[destination],
+                            f"missing #{fragment} in {destination}",
+                        )
 
     def test_source_links_resolve_within_the_pack(self) -> None:
         self.assert_local_links(ROOT / "skills", ROOT)
         self.assert_local_links(ROOT / "shared", ROOT)
 
     def test_pack_navigation_resolves(self) -> None:
-        documents = (ROOT / "README.md",)
-        for document in documents:
-            for link in LINK.findall(document.read_text()):
-                if "://" in link or link.startswith("#"):
+        anchor_cache: dict[Path, set[str]] = {}
+        for document in (ROOT / "README.md",):
+            raw_text = document.read_text(encoding="utf-8")
+            prose = "\n".join(
+                INLINE_CODE.sub(" ", line) for line in _markdown_prose_lines(raw_text)
+            )
+            for link in LINK.findall(prose):
+                if "://" in link or link.startswith(("mailto:", "tel:")):
                     continue
+                path_part, _, fragment = link.partition("#")
+                destination = (
+                    (document.parent / path_part).resolve()
+                    if path_part
+                    else document.resolve()
+                )
                 with self.subTest(document=document, link=link):
-                    self.assertTrue((document.parent / link.split("#", 1)[0]).exists())
+                    self.assertTrue(destination.exists(), str(destination))
+                    if (
+                        fragment
+                        and destination.is_file()
+                        and destination.suffix.lower() == ".md"
+                    ):
+                        if destination not in anchor_cache:
+                            anchor_cache[destination] = _markdown_anchors(
+                                destination.read_text(encoding="utf-8")
+                            )
+                        self.assertIn(
+                            fragment,
+                            anchor_cache[destination],
+                            f"missing #{fragment} in {destination}",
+                        )
 
     def test_real_packages_install_individually_with_self_contained_references(
         self,
@@ -135,7 +273,7 @@ class PackageTests(unittest.TestCase):
             [
                 "```mermaid",
                 "flowchart TD",
-                "  Start([Start]) --> Check{Valid?}",
+                "  Start([Start]) --> Check{Payment settled?}",
                 "  Check -->|yes| Done[Done]",
                 "  Check -->|no| Fail[Fail]",
                 "```",
@@ -245,6 +383,8 @@ class PackageTests(unittest.TestCase):
                     self.assertTrue(mermaid_script.is_file())
                     self.assertTrue(artifact_script.is_file())
                     self.assertFalse((shared_dir / "check_decision_table.py").exists())
+                    self.assertFalse((shared_dir / "resolve_model.py").exists())
+                    self.assertFalse((shared_dir / "model-roles.default.yaml").exists())
 
                     mermaid_res = subprocess.run(
                         [sys.executable, str(mermaid_script), "-", "--json"],
@@ -284,46 +424,50 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual([], artifact_payload["cross_findings"])
 
     def test_no_private_workflow_or_checkout_leaks(self) -> None:
-        forbidden = (
-            "pstack",
-            "preflight-execution",
-            "deliver-outcome",
-            "agentic-skills",
-            "formal-verify",
-            "render-mermaid",
-            "technical-writing",
-            "unslop",
-            "tinyfish",
-            "/Users/",
-            "--emit-smt2",
-            "relational-and-numeric-model-checks",
-            "check_decision_table.py",
-            "deterministic-decision-table",
-            "z3",
-            "Z3",
+        self_path = Path(__file__).resolve()
+        skip_parts = frozenset(
+            {
+                "__pycache__",
+                ".venv",
+                ".pytest_cache",
+                ".mypy_cache",
+                ".ruff_cache",
+                ".git",
+                ".scratch",
+            }
         )
-        targets = [
-            ROOT / "deploy.py",
-            ROOT / "skill_install.py",
-            ROOT / "README.md",
-            *(ROOT / "shared").rglob("*"),
-            *(ROOT / "skills").rglob("*"),
-        ]
-        allowed_lines = (
-            "No pstack or formal checker is required",
-            "statecharts do not require `pstack` or TLA+/TLC",
-        )
-        for path in targets:
-            if not path.is_file() or path.suffix not in {".md", ".py", ".yaml"}:
+        for path in sorted(ROOT.rglob("*")):
+            if (
+                not path.is_file()
+                or path.resolve() == self_path
+                or path.name == "CHANGELOG.md"
+                or path.suffix.lower() not in {".md", ".py", ".yaml", ".json"}
+                or skip_parts & set(path.relative_to(ROOT).parts)
+            ):
                 continue
-            filtered = "\n".join(
-                line
-                for line in path.read_text(encoding="utf-8").splitlines()
-                if not any(ok in line for ok in allowed_lines)
-            )
-            for term in forbidden:
-                with self.subTest(path=path.relative_to(ROOT), term=term):
-                    self.assertNotIn(term, filtered)
+            text = path.read_text(encoding="utf-8")
+            low = text.lower()
+            rel = path.relative_to(ROOT)
+            for term in FORBIDDEN_EXACT:
+                with self.subTest(path=rel, term=term):
+                    self.assertNotIn(
+                        term,
+                        text,
+                        f"private or retired token {term!r} leaked into {rel}",
+                    )
+            for pattern in FORBIDDEN_WORD_EXACT:
+                with self.subTest(path=rel, pattern=pattern):
+                    self.assertIsNone(
+                        re.search(pattern, text),
+                        f"forbidden token {pattern!r} leaked into {rel}",
+                    )
+            for forbidden in PRIVATE_CONSUMER_LEAKS:
+                with self.subTest(path=rel, token=forbidden):
+                    self.assertNotIn(
+                        forbidden.lower(),
+                        low,
+                        f"private consumer-repo token {forbidden!r} leaked into {rel}",
+                    )
 
     def test_version_metadata_and_changelog_are_synchronized(self) -> None:
         pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))

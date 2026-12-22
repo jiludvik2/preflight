@@ -399,6 +399,12 @@ def _is_many_token(tok: str) -> bool:
     return "{" in tok or "}" in tok
 
 
+def _has_pk_fk_key(tail: str) -> bool:
+    before_comment = tail.split('"', 1)[0]
+    tokens = {tok.upper() for tok in re.split(r"[\s,]+", before_comment) if tok}
+    return bool({"PK", "FK"} & tokens)
+
+
 def _record_erd_field(
     b_idx: int,
     ln: int,
@@ -410,9 +416,10 @@ def _record_erd_field(
     if fm is None:
         return False, None
     ftype, fname = fm.group(1), fm.group(2)
+    has_key = _has_pk_fk_key(s[fm.end() :])
     prev = fields[cur_ent].get(fname)
     if prev is not None and prev[0] != ftype:
-        return True, _mk_finding(
+        return has_key, _mk_finding(
             b_idx,
             ln,
             "erd_type_conflict",
@@ -421,7 +428,7 @@ def _record_erd_field(
             {"entity": cur_ent, "field": fname, "types": [prev[0], ftype]},
         )
     fields[cur_ent][fname] = (ftype, ln)
-    return True, None
+    return has_key, None
 
 
 def _parse_erd_lines(
@@ -505,7 +512,7 @@ def lint_erd_block(
                     b_idx,
                     ln,
                     "erd_many_to_many",
-                    f"raw many-to-many link between '{left}' and '{right}' in a typed ERD; "
+                    f"raw many-to-many link between '{left}' and '{right}' in a PK/FK-keyed or --normalized-erd ERD; "
                     "resolve with a named associative entity",
                     {"left": left, "right": right},
                 )

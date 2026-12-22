@@ -73,22 +73,62 @@ def _resolve_ref(
     return tuple(hits)
 
 
+def _adjacent_draft_pair(
+    first: CrossArtifactDoc, second: CrossArtifactDoc
+) -> tuple[CrossArtifactDoc, CrossArtifactDoc] | None:
+    """Return (baseline, draft) for an exact adjacent non-ADR revision draft pair."""
+    if first.doc_type != second.doc_type or first.doc_type == "adr":
+        return None
+    for base, draft in ((first, second), (second, first)):
+        base_p = base.resolved_path or Path(base.path)
+        draft_p = draft.resolved_path or Path(draft.path)
+        if (
+            base.status == "accepted"
+            and base.revision is not None
+            and not base_p.name.endswith(".draft.md")
+            and draft.status == "proposed"
+            and draft.based_on_revision is not None
+            and draft_p.parent == base_p.parent
+            and draft_p.name == f"{base_p.stem}.draft.md"
+        ):
+            return base, draft
+    return None
+
+
 def _check_duplicate_doc_ids(docs: Sequence[CrossArtifactDoc]) -> list[Finding]:
     findings: list[Finding] = []
-    seen: dict[str, CrossArtifactDoc] = {}
+    groups: dict[str, list[CrossArtifactDoc]] = {}
     for doc in docs:
-        if doc.doc_id is None:
+        if doc.doc_id is not None:
+            groups.setdefault(doc.doc_id, []).append(doc)
+    for doc_id, group in groups.items():
+        if len(group) < 2:
             continue
-        if (prev := seen.get(doc.doc_id)) is not None:
-            findings.append(
-                Finding(
-                    doc.path,
-                    doc.field_lines.get("id"),
-                    f"duplicate document ID {doc.doc_id!r} (first defined in {prev.path})",
+        if (
+            len(group) == 2
+            and (pair := _adjacent_draft_pair(group[0], group[1])) is not None
+        ):
+            baseline, draft = pair
+            if draft.based_on_revision != baseline.revision:
+                findings.append(
+                    Finding(
+                        draft.path,
+                        draft.field_lines.get("based_on_revision"),
+                        f"stale revision draft {doc_id!r}: based_on_revision "
+                        f"({draft.based_on_revision}) does not match accepted revision "
+                        f"({baseline.revision})",
+                    )
                 )
+            continue
+        first = group[0]
+        findings.extend(
+            Finding(
+                doc.path,
+                doc.field_lines.get("id"),
+                f"duplicate document ID {doc.doc_id!r} (first defined in {first.path})",
             )
-        else:
-            seen[doc.doc_id] = doc
+            for doc in group[1:]
+        )
     return findings
 
 
@@ -237,7 +277,26 @@ def _check_stale_superseded_refs(
     return findings
 
 
-def _check_requirement_coverage(docs: Sequence[CrossArtifactDoc]) -> list[Finding]:
+def _adjacent_draft_peer_map(docs: Sequence[CrossArtifactDoc]) -> dict[int, int]:
+    groups: dict[str, list[int]] = {}
+    for idx, doc in enumerate(docs):
+        if doc.doc_id is not None:
+            groups.setdefault(doc.doc_id, []).append(idx)
+    peers: dict[int, int] = {}
+    for idxs in groups.values():
+        if (
+            len(idxs) == 2
+            and _adjacent_draft_pair(docs[idxs[0]], docs[idxs[1]]) is not None
+        ):
+            peers[idxs[0]] = idxs[1]
+            peers[idxs[1]] = idxs[0]
+    return peers
+
+
+def _check_requirement_coverage(
+    docs: Sequence[CrossArtifactDoc],
+    adjacent_peers: dict[int, int] | None = None,
+) -> list[Finding]:
     local_refs: list[set[str]] = []
     for doc in docs:
         refs: set[str] = set()
@@ -256,11 +315,17 @@ def _check_requirement_coverage(docs: Sequence[CrossArtifactDoc]) -> list[Findin
                 ):
                     refs.add(rid)
         local_refs.append(refs)
-    referenced = {r for refs in local_refs for r in refs}
+    all_referenced = {r for refs in local_refs for r in refs}
     findings: list[Finding] = []
     for idx, doc in enumerate(docs):
         if doc.doc_type != "requirements" or not doc.defined_reqs:
             continue
+        peer = adjacent_peers.get(idx) if adjacent_peers is not None else None
+        referenced = (
+            all_referenced
+            if peer is None
+            else {r for i, refs in enumerate(local_refs) if i != peer for r in refs}
+        )
         has_acc = any(
             _at.REQ_HEADING_RE.match(line) is None
             and (hm := _at.HEADING_RE.match(line)) is not None
@@ -386,6 +451,95 @@ def _check_repo_grounding(
     return findings
 
 
+def _check_design_amendment_target_status(
+    doc: CrossArtifactDoc,
+    target: CrossArtifactDoc,
+    line: int | None,
+) -> Finding | None:
+    t_lbl = _label(target)
+    if target.doc_type != "design":
+        return Finding(
+            doc.path,
+            line,
+            f"design_id {doc.design_id!r} resolves to {t_lbl} with type "
+            f"{target.doc_type!r} instead of 'design'",
+        )
+    target_rev = (
+        target.revision if target.revision is not None else target.based_on_revision
+    )
+    finding: Finding | None = None
+    if doc.status == "proposed":
+        if target.status == "superseded":
+            finding = Finding(
+                doc.path, line, f"proposed amendment targets superseded design {t_lbl}"
+            )
+        elif target.status == "proposed" and target.based_on_revision is None:
+            finding = Finding(
+                doc.path,
+                line,
+                f"proposed amendment targets unaccepted initial design {t_lbl}; "
+                "edit the proposed design in place instead",
+            )
+        elif (
+            target_rev is not None
+            and doc.based_on_revision is not None
+            and doc.based_on_revision != target_rev
+        ):
+            finding = Finding(
+                doc.path,
+                doc.field_lines.get("based_on_revision", line),
+                f"proposed amendment based_on_revision ({doc.based_on_revision}) "
+                f"does not match {t_lbl}'s current revision ({target_rev})",
+            )
+    elif doc.status == "incorporated":
+        if target.status == "proposed" and target.based_on_revision is None:
+            finding = Finding(
+                doc.path,
+                line,
+                f"incorporated amendment targets unaccepted initial design {t_lbl}",
+            )
+        elif (
+            target_rev is not None
+            and doc.incorporated_revision is not None
+            and target_rev < doc.incorporated_revision
+        ):
+            finding = Finding(
+                doc.path,
+                doc.field_lines.get("incorporated_revision", line),
+                f"incorporated amendment claims incorporated_revision "
+                f"({doc.incorporated_revision}) exceeding {t_lbl}'s revision "
+                f"({target_rev})",
+            )
+    return finding
+
+
+def _check_design_amendment_targets(
+    docs: Sequence[CrossArtifactDoc],
+    root: Path | None,
+    by_key: dict[str, list[int]],
+    by_resolved: dict[Path, list[int]],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for doc in docs:
+        if doc.doc_type != "design-amendment" or doc.design_id is None:
+            continue
+        line = doc.field_lines.get("design_id")
+        target_indices = _resolve_ref(doc.design_id, root, by_key, by_resolved)
+        non_draft = [
+            i
+            for i in target_indices
+            if not (docs[i].resolved_path or Path(docs[i].path)).name.endswith(
+                ".draft.md"
+            )
+        ]
+        selected = non_draft if non_draft else target_indices
+        for target_idx in selected:
+            finding = _check_design_amendment_target_status(doc, docs[target_idx], line)
+            if finding is not None:
+                findings.append(finding)
+    return findings
+
+
 def _resolve_edges(
     refs_list: Sequence[tuple[str, ...]],
     root: Path | None,
@@ -418,12 +572,14 @@ def check_cross_artifacts(
     superseded_by = _resolve_edges(
         [d.superseded_by for d in docs], root, by_key, by_resolved
     )
+    adjacent_peers = _adjacent_draft_peer_map(docs)
     findings = [
         *_check_duplicate_doc_ids(docs),
         *_check_supersession_symmetry(docs, supersedes, superseded_by),
         *_check_supersession_cycles(docs, supersedes, superseded_by),
+        *_check_design_amendment_targets(docs, root, by_key, by_resolved),
         *_check_stale_superseded_refs(docs, root, by_key, by_resolved),
-        *_check_requirement_coverage(docs),
+        *_check_requirement_coverage(docs, adjacent_peers),
     ]
     if root is not None:
         findings.extend(

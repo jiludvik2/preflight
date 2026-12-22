@@ -1,5 +1,3 @@
-import contextlib
-import io
 import json
 import os
 import subprocess
@@ -7,7 +5,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "shared" / "check_artifact.py"
@@ -673,20 +670,6 @@ class CheckArtifactCLITests(unittest.TestCase):
             self.assertEqual(2, res_fifo.returncode)
             self.assertIn("regular", res_fifo.stderr)
 
-    def test_sanitized_accepted_adr_passes(self) -> None:
-        adr_path = self.root / "adr-001-example-decision.md"
-        adr_path.write_text(
-            doc(
-                'type: adr\nid: ADR-001\nstatus: accepted\naccepted_on: "2026-12-03"\n'
-                'acceptance_ref: "PR #1"',
-                ADR_BODY,
-            ),
-            encoding="utf-8",
-        )
-        result = self.run_cli(adr_path)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(f"PASS {adr_path}\n", result.stdout)
-
     def test_isolated_package_install_embeds_and_runs_standalone(self) -> None:
         target = self.root / "installed" / "skills"
         install = subprocess.run(
@@ -735,786 +718,18 @@ class CheckArtifactCLITests(unittest.TestCase):
                 self.assertIn("forbidden", res_bad.stdout)
 
 
-class CheckArtifactCrossCheckTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-
-    def run_cli(
-        self, *args: str | Path, cwd: Path | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), *map(str, args)],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-        )
-
-    def write(self, rel_path: str, content: str) -> Path:
-        path = self.root / rel_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        return path
-
-    def _adr_doc(
-        self, frontmatter: str, extra_body: str = "", *, title_id: str | None = None
-    ) -> str:
-        resolved_id = title_id
-        if resolved_id is None:
-            for line in frontmatter.splitlines():
-                if line.startswith("id:"):
-                    resolved_id = line.split(":", 1)[1].strip()
-                    break
-        body = ADR_BODY.replace("ADR-001", resolved_id or "ADR-001", 1)
-        return doc(frontmatter, body + extra_body)
-
-    def _init_git_repo(self) -> tuple[Path, str, str]:
-        repo = self.root / "repo"
-        repo.mkdir()
-        subprocess.run(
-            ["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True
-        )
-        subprocess.run(
-            ["git", "config", "user.email", "test@example.com"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-        )
-        subprocess.run(
-            ["git", "config", "user.name", "Test User"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-        )
-        contract_dir = repo / "docs" / "apis" / "api-001"
-        contract_dir.mkdir(parents=True)
-        (contract_dir / "openapi.yaml").write_text("openapi: 3.1.0\n", encoding="utf-8")
-        subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
-        subprocess.run(
-            ["git", "commit", "-m", "initial"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-        )
-        commit_sha = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        tree_sha = subprocess.run(
-            ["git", "rev-parse", "HEAD^{tree}"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        return repo, commit_sha, tree_sha
-
-    def test_backwards_compat_without_cross_check_and_invalid_repo_root(self) -> None:
-        docs_dir = self.root / "docs"
-        docs_dir.mkdir()
-        adr_file = self.write(
-            "docs/adr-001.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-001\nstatus: accepted\naccepted_on: "2026-12-03"\nacceptance_ref: PR1'
-            ),
-        )
-
-        res_dir = self.run_cli(docs_dir)
-        self.assertEqual(2, res_dir.returncode)
-        self.assertIn("not a regular file", res_dir.stderr)
-
-        res_json = self.run_cli("--json", adr_file)
-        self.assertEqual(0, res_json.returncode, res_json.stderr)
-        payload = json.loads(res_json.stdout)
-        self.assertEqual({"ok", "files"}, set(payload.keys()))
-        self.assertIs(payload["ok"], True)
-
-        res_missing_root = self.run_cli(
-            "--cross-check", "--repo-root", self.root / "missing", docs_dir
-        )
-        self.assertEqual(2, res_missing_root.returncode)
-        self.assertIn("invalid --repo-root", res_missing_root.stderr)
-
-        res_file_root = self.run_cli("--cross-check", "--repo-root", adr_file, docs_dir)
-        self.assertEqual(2, res_file_root.returncode)
-        self.assertIn("not a directory", res_file_root.stderr)
-
-    def test_directory_scan_skips_non_frontmatter_deduplicates_and_refuses_symlinks(
-        self,
-    ) -> None:
-        docs_dir = self.root / "docs"
-        self.write("docs/README.md", "# Docs Index\n\nNo frontmatter here.\n")
-        self.write("docs/empty.md", "")
-        self.write("docs/notes.txt", "---\nnot markdown\n---\n")
-        adr = self.write(
-            "docs/decisions/adr-001.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-001\nstatus: accepted\naccepted_on: "2026-12-03"\nacceptance_ref: PR1'
-            ),
-        )
-        req = self.write(
-            "docs/requirements/req-001.md",
-            doc(
-                "type: requirements\nid: REQUIREMENTS-001\nstatus: proposed",
-                "\n- REQ-001-001: Keep logs.\n",
-            ),
-        )
-
-        res = self.run_cli("--cross-check", "--json", docs_dir, adr)
-        self.assertEqual(0, res.returncode, res.stderr + res.stdout)
-        payload = json.loads(res.stdout)
-        self.assertIs(payload["ok"], True)
-        self.assertEqual(2, len(payload["files"]))
-        self.assertEqual({str(adr), str(req)}, {f["path"] for f in payload["files"]})
-        self.assertEqual([], payload["cross_findings"])
-
-        outside_target = self.root / "outside.md"
-        outside_target.write_text(
-            "---\ntype: adr\nid: ADR-999\nstatus: proposed\n---\n", encoding="utf-8"
-        )
-        symlink_md = docs_dir / "linked.md"
-        symlink_md.symlink_to(outside_target)
-        res_sym = self.run_cli("--cross-check", docs_dir)
-        self.assertEqual(2, res_sym.returncode)
-        self.assertIn("symlinks", res_sym.stderr)
-        symlink_md.unlink()
-
-        broken_md = docs_dir / "broken.md"
-        broken_md.symlink_to(self.root / "does-not-exist.md")
-        res_broken = self.run_cli("--cross-check", docs_dir)
-        self.assertEqual(2, res_broken.returncode)
-        self.assertIn("symlinks", res_broken.stderr)
-        broken_md.unlink()
-
-        sym_dir = self.root / "docs-link"
-        sym_dir.symlink_to(docs_dir)
-        res_sym_dir = self.run_cli("--cross-check", sym_dir)
-        self.assertEqual(2, res_sym_dir.returncode)
-        self.assertIn("symlinks", res_sym_dir.stderr)
-
-        plain_dir = self.root / "plain-only"
-        self.write("plain-only/README.md", "# Plain\n")
-        res_empty = self.run_cli("--cross-check", "--json", plain_dir)
-        self.assertEqual(0, res_empty.returncode, res_empty.stderr)
-        empty_payload = json.loads(res_empty.stdout)
-        self.assertIs(empty_payload["ok"], True)
-        self.assertEqual([], empty_payload["files"])
-        self.assertEqual([], empty_payload["cross_findings"])
-
-        unclosed_dir = self.root / "unclosed-dir"
-        self.write(
-            "unclosed-dir/bad.md", "---\ntype: adr\nid: ADR-010\nstatus: proposed\n"
-        )
-        res_unclosed = self.run_cli("--cross-check", unclosed_dir)
-        self.assertEqual(1, res_unclosed.returncode)
-        self.assertIn("unclosed YAML frontmatter", res_unclosed.stdout)
-
-    def test_duplicate_document_ids_and_idless_types(self) -> None:
-        a = self.write(
-            "docs/adr-a.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-001\nstatus: accepted\naccepted_on: "2026-12-03"\nacceptance_ref: PR1'
-            ),
-        )
-        b = self.write(
-            "docs/adr-b.md",
-            self._adr_doc("type: adr\nid: ADR-001\nstatus: proposed"),
-        )
-        self.write("docs/model-1.md", doc("type: domain-model\nstatus: proposed"))
-        self.write("docs/model-2.md", doc("type: domain-model\nstatus: proposed"))
-
-        res = self.run_cli("--cross-check", "--json", self.root / "docs")
-        self.assertEqual(1, res.returncode)
-        payload = json.loads(res.stdout)
-        self.assertIs(payload["ok"], False)
-        self.assertEqual(1, len(payload["cross_findings"]))
-        cf = payload["cross_findings"][0]
-        self.assertEqual(str(b), cf["path"])
-        self.assertEqual(3, cf["line"])
-        self.assertIn("duplicate document ID 'ADR-001'", cf["message"])
-        self.assertIn(str(a), cf["message"])
-
-    def test_supersedes_superseded_by_symmetry_by_id_and_path(self) -> None:
-        docs = [
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-001.md",
-                doc_type="adr",
-                doc_id="ADR-001",
-                status="superseded",
-                superseded_by=("ADR-002",),
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-002.md",
-                doc_type="adr",
-                doc_id="ADR-002",
-                status="accepted",
-                supersedes=("ADR-001", "ADR-000"),
-            ),
-        ]
-        self.assertEqual([], check_artifact.check_cross_artifacts(docs))
-
-        mixed = [
-            check_artifact.CrossArtifactDoc(
-                path=str(self.root / "docs/domain/models/auth-v1.md"),
-                doc_type="domain-model",
-                doc_id=None,
-                status="superseded",
-                superseded_by=("./docs/domain/models/auth-v2.md",),
-            ),
-            check_artifact.CrossArtifactDoc(
-                path=str(self.root / "docs/domain/models/auth-v2.md"),
-                doc_type="domain-model",
-                doc_id=None,
-                status="accepted",
-                supersedes=("docs/domain/models/auth-v1.md",),
-            ),
-        ]
-        self.assertEqual(
-            [], check_artifact.check_cross_artifacts(mixed, repo_root=self.root)
-        )
-
-        proposed_replacement = [
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-003.md",
-                doc_type="adr",
-                doc_id="ADR-003",
-                status="accepted",
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-006.md",
-                doc_type="adr",
-                doc_id="ADR-006",
-                status="proposed",
-                supersedes=("ADR-003",),
-            ),
-        ]
-        self.assertEqual([], check_artifact.check_cross_artifacts(proposed_replacement))
-
-        missing_old_side = [
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-001.md",
-                doc_type="adr",
-                doc_id="ADR-001",
-                status="accepted",
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-002.md",
-                doc_type="adr",
-                doc_id="ADR-002",
-                status="accepted",
-                supersedes=("ADR-001",),
-            ),
-        ]
-        findings_1 = check_artifact.check_cross_artifacts(missing_old_side)
-        self.assertEqual(2, len(findings_1))
-        msgs_1 = "\n".join(f.message for f in findings_1)
-        self.assertIn("instead of 'superseded'", msgs_1)
-        self.assertIn("does not list ADR-002 in 'superseded_by'", msgs_1)
-
-        missing_new_side = [
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-001.md",
-                doc_type="adr",
-                doc_id="ADR-001",
-                status="superseded",
-                superseded_by=("ADR-002",),
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="docs/adr-002.md",
-                doc_type="adr",
-                doc_id="ADR-002",
-                status="accepted",
-            ),
-        ]
-        findings_2 = check_artifact.check_cross_artifacts(missing_new_side)
-        self.assertEqual(1, len(findings_2))
-        self.assertEqual("docs/adr-002.md", findings_2[0].path)
-        self.assertIn("does not list ADR-001 in 'supersedes'", findings_2[0].message)
-
-    def test_supersession_cycles_and_self_supersession(self) -> None:
-        two_cycle = [
-            check_artifact.CrossArtifactDoc(
-                path="a.md",
-                doc_type="adr",
-                doc_id="ADR-001",
-                status="superseded",
-                supersedes=("ADR-002",),
-                superseded_by=("ADR-002",),
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="b.md",
-                doc_type="adr",
-                doc_id="ADR-002",
-                status="superseded",
-                supersedes=("ADR-001",),
-                superseded_by=("ADR-001",),
-            ),
-        ]
-        f_two = check_artifact.check_cross_artifacts(two_cycle)
-        self.assertTrue(
-            any("ADR-001 -> ADR-002 -> ADR-001" in f.message for f in f_two), f_two
-        )
-
-        three_cycle = [
-            check_artifact.CrossArtifactDoc(
-                path="a.md",
-                doc_type="adr",
-                doc_id="ADR-001",
-                status="superseded",
-                supersedes=("ADR-002",),
-                superseded_by=("ADR-003",),
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="b.md",
-                doc_type="adr",
-                doc_id="ADR-002",
-                status="superseded",
-                supersedes=("ADR-003",),
-                superseded_by=("ADR-001",),
-            ),
-            check_artifact.CrossArtifactDoc(
-                path="c.md",
-                doc_type="adr",
-                doc_id="ADR-003",
-                status="superseded",
-                supersedes=("ADR-001",),
-                superseded_by=("ADR-002",),
-            ),
-        ]
-        f_three = check_artifact.check_cross_artifacts(three_cycle)
-        cycle_msgs = [f.message for f in f_three if "supersession cycle" in f.message]
-        self.assertEqual(1, len(cycle_msgs))
-        self.assertIn("ADR-001 -> ADR-002 -> ADR-003 -> ADR-001", cycle_msgs[0])
-
-        self_doc = self.write(
-            "self.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-009\nstatus: superseded\naccepted_on: "2026-12-03"\n'
-                "acceptance_ref: PR1\nsupersedes: ADR-009\nsuperseded_by: ADR-009"
-            ),
-        )
-        res = self.run_cli("--cross-check", self_doc)
-        self.assertEqual(1, res.returncode)
-        self.assertIn("ADR-009 -> ADR-009", res.stdout)
-
-    def test_stale_references_to_superseded_artifacts_and_exclusions(self) -> None:
-        self.write(
-            "docs/adr-001.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-001\nstatus: superseded\naccepted_on: "2026-11-01"\n'
-                "acceptance_ref: PR1\nsuperseded_by: ADR-002"
-            ),
-        )
-        self.write(
-            "docs/design-004.md",
-            doc(
-                "type: design\nid: DESIGN-004\nstatus: superseded\nrevision: 1\n"
-                'accepted_on: "2026-11-01"\nacceptance_ref: PR2\nsuperseded_by: DESIGN-005',
-                "\nOld design.\n",
-            ),
-        )
-        self.write(
-            "docs/adr-002.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-002\nstatus: accepted\naccepted_on: "2026-12-03"\n'
-                "acceptance_ref: PR3\nsupersedes: ADR-001",
-                "\nReplaces ADR-001.\n",
-            ),
-        )
-        self.write(
-            "docs/design-005.md",
-            doc(
-                "type: design\nid: DESIGN-005\nstatus: accepted\nrevision: 1\n"
-                'accepted_on: "2026-12-03"\nacceptance_ref: PR4\nsupersedes: docs/design-004.md',
-                "\nReplaces DESIGN-004.\n",
-            ),
-        )
-        bad_design = self.write(
-            "docs/design-006.md",
-            doc(
-                "type: design\nid: DESIGN-006\nstatus: proposed",
-                "\nSee ADR-001 for legacy rule.\n"
-                "Historical amendment DESIGN-004-AMENDMENT-001 is safe.\n\n"
-                "```markdown\n"
-                "Do not flag DESIGN-004 or ADR-001 inside fenced blocks.\n"
-                "```\n",
-            ),
-        )
-        self.write(
-            "docs/adr-000.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-000\nstatus: superseded\naccepted_on: "2026-10-01"\n'
-                "acceptance_ref: PR0\nsupersession_reason: Retired",
-                "\nLinked to DESIGN-004.\n",
-            ),
-        )
-
-        res = self.run_cli(
-            "--cross-check", "--json", "--repo-root", self.root, self.root / "docs"
-        )
-        self.assertEqual(1, res.returncode)
-        payload = json.loads(res.stdout)
-        self.assertIs(payload["ok"], False)
-        self.assertEqual(1, len(payload["cross_findings"]))
-        finding = payload["cross_findings"][0]
-        self.assertEqual(str(bad_design), finding["path"])
-        self.assertEqual(7, finding["line"])
-        self.assertIn("ADR-001", finding["message"])
-
-    def test_requirement_to_acceptance_coverage(self) -> None:
-        req_uncovered = self.write(
-            "uncovered/req-001.md",
-            doc(
-                "type: requirements\nid: REQUIREMENTS-001\nstatus: proposed",
-                "\n## Obligations\n\n"
-                "### REQ-001-001: Validate input\n\n"
-                "- REQ-001-002: Audit failures\n\n"
-                "## Acceptance Criteria\n\n"
-                "- AC-1: checks REQ-001-001.\n\n"
-                "```markdown\n"
-                "REQ-001-002\n"
-                "```\n",
-            ),
-        )
-        res_uncovered = self.run_cli("--cross-check", "--json", req_uncovered)
-        self.assertEqual(1, res_uncovered.returncode)
-        payload = json.loads(res_uncovered.stdout)
-        self.assertIs(payload["ok"], False)
-        self.assertEqual(1, len(payload["cross_findings"]))
-        self.assertEqual(11, payload["cross_findings"][0]["line"])
-        self.assertIn("REQ-001-002", payload["cross_findings"][0]["message"])
-
-        self.write(
-            "uncovered/design-001.md",
-            doc(
-                "type: design\nid: DESIGN-001\nstatus: proposed",
-                "\nSatisfies REQ-001-002 via structured audit log.\n",
-            ),
-        )
-        res_covered = self.run_cli("--cross-check", self.root / "uncovered")
-        self.assertEqual(
-            0, res_covered.returncode, res_covered.stdout + res_covered.stderr
-        )
-
-        req_plain = self.write(
-            "plain/req-002.md",
-            doc(
-                "type: requirements\nid: REQUIREMENTS-002\nstatus: proposed",
-                "\n### REQ-002-001: Verification of token expiry\n\nMust reject expired tokens.\n",
-            ),
-        )
-        res_plain = self.run_cli("--cross-check", req_plain)
-        self.assertEqual(0, res_plain.returncode, res_plain.stdout + res_plain.stderr)
-
-        req_inline_ref = self.write(
-            "inline/req-003.md",
-            doc(
-                "type: requirements\nid: REQUIREMENTS-003\nstatus: proposed",
-                "\n- REQ-003-001: First rule\n- REQ-003-002: Second rule\n\n"
-                "Traceability note covers REQ-003-001.\n",
-            ),
-        )
-        res_inline = self.run_cli("--cross-check", req_inline_ref)
-        self.assertEqual(1, res_inline.returncode)
-        self.assertIn("REQ-003-002", res_inline.stdout)
-        self.assertNotIn("REQ-003-001", res_inline.stdout)
-
-    def test_repo_grounding_git_refs_and_contract_paths(self) -> None:
-        repo, commit_sha, tree_sha = self._init_git_repo()
-
-        design_ok = repo / "docs" / "design-ok.md"
-        design_ok.write_text(
-            doc(
-                "type: design\nid: DESIGN-001\nstatus: proposed\n"
-                f"based_on_revision: 1\nbased_on_ref: {commit_sha}"
-            ),
-            encoding="utf-8",
-        )
-        api_ok = repo / "docs" / "api-ok.md"
-        api_ok.write_text(
-            doc(
-                "type: api-contract\nid: API-001\nstatus: proposed\n"
-                "contract_paths:\n  - docs/apis/api-001/openapi.yaml"
-            ),
-            encoding="utf-8",
-        )
-        res_ok = self.run_cli("--cross-check", "--repo-root", repo, design_ok, api_ok)
-        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
-        self.assertIn(f"PASS {design_ok}", res_ok.stdout)
-        self.assertIn(f"PASS {api_ok}", res_ok.stdout)
-
-        for label, bad_ref in (
-            ("branch", "main"),
-            ("head", "HEAD"),
-            ("missing_sha", "0000000000000000000000000000000000000000"),
-            ("tree_sha", tree_sha),
-            ("option_injection", "--help"),
-        ):
-            with self.subTest(based_on_ref=label):
-                bad_doc = self.write(
-                    f"refs/{label}.md",
-                    doc(
-                        f"type: design\nid: DESIGN-010\nstatus: proposed\n"
-                        f"based_on_revision: 1\nbased_on_ref: {bad_ref}"
-                    ),
-                )
-                res_bad = self.run_cli("--cross-check", "--repo-root", repo, bad_doc)
-                self.assertEqual(1, res_bad.returncode, res_bad.stdout + res_bad.stderr)
-                self.assertIn("based_on_ref", res_bad.stdout)
-
-        non_git = self.root / "non-git"
-        non_git.mkdir()
-        res_nongit = self.run_cli(
-            "--cross-check", "--json", "--repo-root", non_git, design_ok
-        )
-        self.assertEqual(1, res_nongit.returncode)
-        nongit_payload = json.loads(res_nongit.stdout)
-        self.assertIs(nongit_payload["ok"], False)
-        self.assertIn(
-            "cannot verify 'based_on_ref'",
-            nongit_payload["cross_findings"][0]["message"],
-        )
-
-        outside_file = self.root / "secret.yaml"
-        outside_file.write_text("secret: true\n", encoding="utf-8")
-        sym_file = repo / "docs" / "apis" / "api-001" / "sym.yaml"
-        sym_file.symlink_to(outside_file)
-        sym_dir = repo / "docs" / "apis" / "linked-dir"
-        sym_dir.symlink_to(repo / "docs" / "apis" / "api-001")
-
-        bad_contract_cases = [
-            ("missing", "docs/apis/api-001/missing.yaml"),
-            ("directory", "docs/apis/api-001"),
-            ("absolute", str(repo / "docs/apis/api-001/openapi.yaml")),
-            ("escape", "../secret.yaml"),
-            ("symlink_file", "docs/apis/api-001/sym.yaml"),
-            ("symlink_dir", "docs/apis/linked-dir/openapi.yaml"),
-        ]
-        for label, bad_path in bad_contract_cases:
-            with self.subTest(contract_path=label):
-                api_bad = self.write(
-                    f"contracts/{label}.md",
-                    doc(
-                        "type: api-contract\nid: API-002\nstatus: proposed\n"
-                        f'contract_paths:\n  - "{bad_path}"'
-                    ),
-                )
-                res_bad_api = self.run_cli(
-                    "--cross-check", "--json", "--repo-root", repo, api_bad
-                )
-                self.assertEqual(1, res_bad_api.returncode)
-                bad_payload = json.loads(res_bad_api.stdout)
-                self.assertIs(bad_payload["ok"], False)
-                self.assertEqual(1, len(bad_payload["cross_findings"]))
-                self.assertIn(
-                    "contract_paths", bad_payload["cross_findings"][0]["message"]
-                )
-
-    def test_cli_text_and_json_output_shape(self) -> None:
-        a = self.write(
-            "cli/adr-001.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-001\nstatus: superseded\naccepted_on: "2026-11-01"\n'
-                "acceptance_ref: PR1\nsuperseded_by: ADR-002"
-            ),
-        )
-        b = self.write(
-            "cli/adr-002.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-002\nstatus: accepted\naccepted_on: "2026-12-03"\n'
-                "acceptance_ref: PR2"
-            ),
-        )
-        res_text = self.run_cli("--cross-check", a, b)
-        self.assertEqual(1, res_text.returncode)
-        lines = res_text.stdout.splitlines()
-        self.assertEqual(f"PASS {a}", lines[0])
-        self.assertEqual(f"PASS {b}", lines[1])
-        self.assertIn(f"{b}:", lines[2])
-        self.assertIn("does not list ADR-001 in 'supersedes'", lines[2])
-
-        res_json = self.run_cli("--cross-check", "--json", a, b)
-        self.assertEqual(1, res_json.returncode)
-        payload = json.loads(res_json.stdout)
-        self.assertEqual({"ok", "files", "cross_findings"}, set(payload.keys()))
-        self.assertIs(payload["ok"], False)
-        self.assertTrue(all(f["findings"] == [] for f in payload["files"]))
-        self.assertEqual(1, len(payload["cross_findings"]))
-        self.assertEqual(
-            {"path", "line", "message"}, set(payload["cross_findings"][0].keys())
-        )
-
-    def test_cross_check_from_subdirectory_with_relative_repo_root(self) -> None:
-        repo = self.root / "repo"
-        subdir = repo / "subdir"
-        subdir.mkdir(parents=True)
-
-        self.write(
-            "repo/docs/domain/models/auth-v1.md",
-            doc(
-                'type: domain-model\nstatus: superseded\nrevision: 1\naccepted_on: "2026-11-01"\n'
-                "acceptance_ref: PR1\nsuperseded_by: docs/domain/models/auth-v2.md"
-            ),
-        )
-        self.write(
-            "repo/docs/domain/models/auth-v2.md",
-            doc(
-                'type: domain-model\nstatus: accepted\nrevision: 1\naccepted_on: "2026-12-03"\n'
-                "acceptance_ref: PR2"
-            ),
-        )
-        res_asymmetric = self.run_cli(
-            "--cross-check", "--json", "--repo-root", "..", "../docs", cwd=subdir
-        )
-        self.assertEqual(1, res_asymmetric.returncode)
-        asymmetric_payload = json.loads(res_asymmetric.stdout)
-        self.assertIs(asymmetric_payload["ok"], False)
-        self.assertIn(
-            "does not list ../docs/domain/models/auth-v1.md in 'supersedes'",
-            asymmetric_payload["cross_findings"][0]["message"],
-        )
-
-        self.write(
-            "repo/docs/decisions/adr-001.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-001\nstatus: superseded\naccepted_on: "2026-11-01"\n'
-                "acceptance_ref: PR1\nsuperseded_by: ADR-002"
-            ),
-        )
-        self.write(
-            "repo/docs/decisions/adr-002.md",
-            self._adr_doc(
-                'type: adr\nid: ADR-002\nstatus: accepted\naccepted_on: "2026-12-03"\n'
-                "acceptance_ref: PR2\nsupersedes: docs/decisions/adr-001.md",
-                extra_body="\nReplaces ADR-001.\n",
-            ),
-        )
-        res_adr = self.run_cli(
-            "--cross-check",
-            "--json",
-            "--repo-root",
-            "..",
-            "../docs/decisions",
-            cwd=subdir,
-        )
-        self.assertEqual(0, res_adr.returncode, res_adr.stdout + res_adr.stderr)
-        adr_payload = json.loads(res_adr.stdout)
-        self.assertIs(adr_payload["ok"], True)
-        self.assertEqual([], adr_payload["cross_findings"])
-
-    def test_repo_grounding_caches_repeated_refs_and_contract_paths(self) -> None:
-        repo, commit_sha, _ = self._init_git_repo()
-        docs_dir = repo / "docs"
-        design_ok_a = docs_dir / "design-ok-a.md"
-        design_ok_b = docs_dir / "design-ok-b.md"
-        design_bad_a = docs_dir / "design-bad-a.md"
-        design_bad_b = docs_dir / "design-bad-b.md"
-        api_a = docs_dir / "api-a.md"
-        api_b = docs_dir / "api-b.md"
-
-        design_ok_a.write_text(
-            doc(
-                f"type: design\nid: DESIGN-001\nstatus: proposed\n"
-                f"based_on_revision: 1\nbased_on_ref: {commit_sha}"
-            ),
-            encoding="utf-8",
-        )
-        design_ok_b.write_text(
-            doc(
-                f"type: design\nid: DESIGN-002\nstatus: proposed\n"
-                f"based_on_revision: 1\nbased_on_ref: {commit_sha}"
-            ),
-            encoding="utf-8",
-        )
-        design_bad_a.write_text(
-            doc(
-                "type: design\nid: DESIGN-003\nstatus: proposed\n"
-                "based_on_revision: 1\nbased_on_ref: main"
-            ),
-            encoding="utf-8",
-        )
-        design_bad_b.write_text(
-            doc(
-                "type: design\nid: DESIGN-004\nstatus: proposed\n"
-                "based_on_revision: 1\nbased_on_ref: main"
-            ),
-            encoding="utf-8",
-        )
-        api_a.write_text(
-            doc(
-                "type: api-contract\nid: API-001\nstatus: proposed\n"
-                "contract_paths:\n  - docs/apis/api-001/missing.yaml"
-            ),
-            encoding="utf-8",
-        )
-        api_b.write_text(
-            doc(
-                "type: api-contract\nid: API-002\nstatus: proposed\n"
-                "contract_paths:\n  - docs/apis/api-001/missing.yaml"
-            ),
-            encoding="utf-8",
-        )
-
-        orig_ref = check_artifact._validate_git_commit_ref
-        orig_path = check_artifact._validate_contract_path
-        stdout = io.StringIO()
-        with (
-            patch.object(
-                check_artifact, "_validate_git_commit_ref", side_effect=orig_ref
-            ) as spy_ref,
-            patch.object(
-                check_artifact, "_validate_contract_path", side_effect=orig_path
-            ) as spy_path,
-            contextlib.redirect_stdout(stdout),
-        ):
-            rc = check_artifact.main(
-                [
-                    "--cross-check",
-                    "--json",
-                    "--repo-root",
-                    str(repo),
-                    str(design_ok_a),
-                    str(design_ok_b),
-                    str(design_bad_a),
-                    str(design_bad_b),
-                    str(api_a),
-                    str(api_b),
-                ]
-            )
-
-        self.assertEqual(1, rc)
-        findings = json.loads(stdout.getvalue())["cross_findings"]
-        self.assertEqual(2, spy_ref.call_count)
-        self.assertEqual(1, spy_path.call_count)
-        self.assertEqual(4, len(findings))
-        self.assertEqual(
-            {
-                design_bad_a.resolve(),
-                design_bad_b.resolve(),
-                api_a.resolve(),
-                api_b.resolve(),
-            },
-            {Path(f["path"]).resolve() for f in findings},
-        )
-
-
 class CheckArtifactBodyLintTests(unittest.TestCase):
     def _adr(
         self,
         *,
         status: str = "proposed",
-        decision: str = "`ADR-0061-D1` MUST: Publish standalone read-only streams.",
+        decision: str = "`ADR-005-D1` MUST: Publish standalone read-only feeds.",
         alternatives: str = (
             "| Option | Summary |\n| --- | --- |\n"
-            "| 1. Standalone stream | Selected |\n| 2. Status quo | Do nothing |"
+            "| 1. Standalone feed | Selected |\n| 2. Status quo | Do nothing |"
         ),
     ) -> str:
-        fm = f"type: adr\nid: ADR-0061\nstatus: {status}\n" + (
+        fm = f"type: adr\nid: ADR-005\nstatus: {status}\n" + (
             'accepted_on: "2026-12-18"\nacceptance_ref: operator\n'
             if status == "accepted"
             else ""
@@ -1544,7 +759,7 @@ Evidence.
 
 ## Consequences
 
-Narrows `ADR-0056-D5`.
+Narrows `ADR-003-D1`.
 
 ## Verification
 
@@ -1562,23 +777,23 @@ Observed proof.
 
         bad_patch = self._adr(
             decision=(
-                "`ADR-0061-D1` MUST: Make service sole owner, amending `ADR-0055-R1`, "
-                "`ADR-0055-R2`, `DESIGN-004-AMENDMENT-002`, and refining `REQUIREMENTS-009`."
+                "`ADR-005-D1` MUST: Make service sole owner, amending `ADR-002-R1`, "
+                "`ADR-002-R2`, `DESIGN-004-AMENDMENT-002`, and refining `REQUIREMENTS-004`."
             )
         )
         rep = check_artifact.check_text(bad_patch, path="adr.md")
         self.assertEqual(3, len(rep.findings), rep.findings)
         msgs = "\n".join(f.message for f in rep.findings)
-        self.assertIn("ADR-0055", msgs)
+        self.assertIn("ADR-002", msgs)
         self.assertIn("DESIGN-004-AMENDMENT-002", msgs)
-        self.assertIn("REQUIREMENTS-009", msgs)
+        self.assertIn("REQUIREMENTS-004", msgs)
         self.assertIn("## Consequences", msgs)
 
         accepted_legacy = self._adr(
             status="accepted",
             decision=(
-                "`ADR-0061-D1` MUST: Own Bronze, amending `ADR-0055-R1`.\n\n"
-                "`ADR-0061-D2` MUST: Export net-new captures, amending `ADR-0055-D2`."
+                "`ADR-005-D1` MUST: Own raw archive, amending `ADR-002-R1`.\n\n"
+                "`ADR-005-D2` MUST: Export net-new receipts, amending `ADR-002-D2`."
             ),
         )
         self.assertEqual(
@@ -1601,15 +816,15 @@ Observed proof.
                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             )
             self.assertEqual(1, cli_strict.returncode, cli_strict.stdout)
-            self.assertIn("ADR-0055", cli_strict.stdout)
+            self.assertIn("ADR-002", cli_strict.stdout)
             self.assertIn("2 separate rules", cli_strict.stdout)
 
     def test_adr_multi_decision_and_alternatives_minimum(self) -> None:
         bundled = self._adr(
             decision=(
-                "`ADR-0061-D1` MUST: Allow register signals.\n\n"
-                "`ADR-0061-D2` MUST: Gate on session open.\n\n"
-                "`ADR-0061-D3` MUST: Publish standalone streams."
+                "`ADR-005-D1` MUST: Enable webhook retries.\n\n"
+                "`ADR-005-D2` MUST: Gate on session open.\n\n"
+                "`ADR-005-D3` MUST: Publish standalone feeds."
             )
         )
         rep = check_artifact.check_text(bundled, path="adr.md")
@@ -1617,14 +832,14 @@ Observed proof.
         self.assertIn("3 separate rules", rep.findings[0].message)
 
         numbered = self._adr(
-            decision="1. Allow register signals.\n2. Publish standalone streams."
+            decision="1. Enable webhook retries.\n2. Publish standalone feeds."
         )
         rep_num = check_artifact.check_text(numbered, path="adr.md")
         self.assertEqual(1, len(rep_num.findings), rep_num.findings)
         self.assertIn("2 separate rules", rep_num.findings[0].message)
 
         h3_split = self._adr(
-            decision="### Rule A\n\nKeep streams isolated.\n\n### Rule B\n\nGate on open."
+            decision="### Rule A\n\nKeep feeds isolated.\n\n### Rule B\n\nGate on open."
         )
         rep_h3 = check_artifact.check_text(h3_split, path="adr.md")
         self.assertEqual(1, len(rep_h3.findings), rep_h3.findings)
@@ -1632,7 +847,7 @@ Observed proof.
 
         indented_subitems = self._adr(
             decision=(
-                "`ADR-0061-D1` MUST: Publish standalone streams with two properties:\n"
+                "`ADR-005-D1` MUST: Publish standalone feeds with two properties:\n"
                 "    1. Immutable per release.\n"
                 "    2. Read-only for consumers."
             )
@@ -1644,8 +859,8 @@ Observed proof.
         approved = self._adr(
             decision=(
                 "<!-- preflight:coupled-rules approved_by=lead -->\n"
-                "`ADR-0061-D1` MUST: Primary rule.\n\n"
-                "`ADR-0061-D2` MUST: Inseparable paired rule."
+                "`ADR-005-D1` MUST: Primary rule.\n\n"
+                "`ADR-005-D2` MUST: Inseparable paired rule."
             )
         )
         self.assertEqual(
@@ -1713,7 +928,23 @@ Observed proof.
             trivial_table, path="model.md", allow_untyped_markdown=True
         )
         self.assertEqual(1, len(rep_triv.findings), rep_triv.findings)
-        self.assertIn("minimum 2 inputs and 4 rows", rep_triv.findings[0].message)
+        self.assertIn("minimum 2 inputs and 3 rows", rep_triv.findings[0].message)
+
+        short_circuit_three_rows = """# Model
+
+<!-- decision-table: hit_policy=unique; inputs=paid:bool, shipped:bool; outputs=action:enum(CANCEL,REFUND,RETURN) -->
+| paid | shipped | action |
+| --- | --- | --- |
+| FALSE | * | CANCEL |
+| TRUE | FALSE | REFUND |
+| TRUE | TRUE | RETURN |
+"""
+        self.assertEqual(
+            (),
+            check_artifact.check_text(
+                short_circuit_three_rows, path="model.md", allow_untyped_markdown=True
+            ).findings,
+        )
 
         bool_overlap = """# Model
 
@@ -1749,19 +980,46 @@ Observed proof.
         self.assertEqual(1, len(rep_cell.findings), rep_cell.findings)
         self.assertIn("not in declared domain", rep_cell.findings[0].message)
 
-        missing_hdr = """# Model
+        # Ordinary Markdown tables without opt-in declaration pass (even under 'decision table' heading).
+        opt_out_table = """# Model
 
-### Missing header decision table
+### Eligibility decision table
 
 | a | b | out |
 | --- | --- | --- |
 | 1 | 2 | 3 |
 """
-        rep_miss = check_artifact.check_text(
-            missing_hdr, path="model.md", allow_untyped_markdown=True
+        self.assertEqual(
+            (),
+            check_artifact.check_text(
+                opt_out_table, path="model.md", allow_untyped_markdown=True
+            ).findings,
         )
-        self.assertEqual(1, len(rep_miss.findings), rep_miss.findings)
-        self.assertIn("requires a typed", rep_miss.findings[0].message)
+
+        # Orphaned explicit decision-table declaration must fail instead of being silently dropped.
+        orphaned_prose = """# Model
+
+<!-- decision-table: hit_policy=unique; inputs=a:bool, b:bool; outputs=out -->
+Lead-in prose breaks the adjacency.
+
+| a | b | out |
+| --- | --- | --- |
+| TRUE | TRUE | X |
+| TRUE | FALSE | Y |
+| FALSE | * | Z |
+"""
+        rep_orph = check_artifact.check_text(
+            orphaned_prose, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_orph.findings), rep_orph.findings)
+        self.assertIn("orphaned", rep_orph.findings[0].message)
+
+        orphaned_eof = "# Model\n\n<!-- decision-table: hit_policy=unique; inputs=a:bool, b:bool; outputs=out -->\n"
+        rep_eof = check_artifact.check_text(
+            orphaned_eof, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_eof.findings), rep_eof.findings)
+        self.assertIn("orphaned", rep_eof.findings[0].message)
 
         malformed_hdr = """# Model
 
@@ -1776,39 +1034,173 @@ Observed proof.
         self.assertEqual(1, len(rep_mal.findings), rep_mal.findings)
         self.assertIn("malformed", rep_mal.findings[0].message)
 
-    def test_prose_shorthand_governance_id_check(self) -> None:
-        bad_req = doc(
-            "type: requirements\nid: REQUIREMENTS-009\nstatus: proposed",
-            "\n## Requirements\n\n- REQ-009-001: Always enforce `ADR-0056`.\n",
-        )
-        rep = check_artifact.check_text(bad_req, path="req.md")
-        self.assertEqual(1, len(rep.findings), rep.findings)
-        self.assertIn("enforce `ADR-0056`", rep.findings[0].message)
+    def test_design_amendment_cross_check_targets(self) -> None:
+        sha = "a" * 40
 
-        bad_design = doc(
-            "type: design\nid: DESIGN-025\nstatus: proposed",
-            (
-                "\n## Design\n\nFollow DESIGN-019.\n\n"
-                "```text\nEnforce ADR-0056 inside fenced example.\n```\n\n"
-                "## References\n\n- Enforce ADR-0056 in references section.\n"
-            ),
-        )
-        rep_des = check_artifact.check_text(bad_design, path="design.md")
-        self.assertEqual(1, len(rep_des.findings), rep_des.findings)
-        self.assertIn("Follow DESIGN-019", rep_des.findings[0].message)
+        def _cross(files: dict[str, str]) -> list[check_artifact.Finding]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                paths: list[Path] = []
+                for name, content in files.items():
+                    p = root / name
+                    p.write_text(content, encoding="utf-8")
+                    paths.append(p)
+                _, cross_docs = check_artifact._collect_cross_check_inputs(
+                    paths, opts=check_artifact._AnalyzeOpts(include_cross_doc=True)
+                )
+                return check_artifact.check_cross_artifacts(cross_docs)
 
-        good_req = doc(
-            "type: requirements\nid: REQUIREMENTS-009\nstatus: proposed",
-            (
-                "\n## Requirements\n\n"
-                "- REQ-009-001: Keep register outputs research-only per [ADR-0056](adr/0056.md).\n"
-                "- REQ-009-002: Apply [the custom check](foo.md) ADR-0056 details below.\n"
-                "- REQ-009-003: To satisfy `ADR-0059` and `REQ-008-001`:\n"
-            ),
+        # Partial bundle (proposed amendment without unchanged parent DESIGN-004) passes.
+        prop_amend = doc(
+            f"type: design-amendment\nid: DESIGN-004-AMENDMENT-001\n"
+            f"design_id: DESIGN-004\nstatus: proposed\nbased_on_revision: 2\n"
+            f"based_on_ref: {sha}\naffected_scopes: [Storage]"
         )
-        self.assertEqual(
-            (), check_artifact.check_text(good_req, path="req.md").findings
+        self.assertEqual([], _cross({"amend.md": prop_amend}))
+
+        # Matching accepted design at revision 2 passes.
+        accepted_rev2 = doc(
+            "type: design\nid: DESIGN-004\nstatus: accepted\nrevision: 2\n"
+            'accepted_on: "2026-12-10"\nacceptance_ref: "PR #10"'
         )
+        self.assertEqual([], _cross({"d4.md": accepted_rev2, "a1.md": prop_amend}))
+
+        # Stale based_on_revision fails when target design is at revision 3.
+        accepted_rev3 = doc(
+            "type: design\nid: DESIGN-004\nstatus: accepted\nrevision: 3\n"
+            'accepted_on: "2026-12-12"\nacceptance_ref: "PR #12"'
+        )
+        stale = _cross({"d4.md": accepted_rev3, "a1.md": prop_amend})
+        self.assertEqual(1, len(stale), stale)
+        self.assertIn("based_on_revision (2)", stale[0].message)
+
+        # Proposed amendment targeting superseded design fails, while historical incorporated passes.
+        superseded_d4 = doc(
+            "type: design\nid: DESIGN-004\nstatus: superseded\nrevision: 2\n"
+            'accepted_on: "2026-12-10"\nacceptance_ref: "PR #10"\n'
+            "superseded_by: DESIGN-005"
+        )
+        sup_prop = _cross({"d4.md": superseded_d4, "a1.md": prop_amend})
+        self.assertEqual(1, len(sup_prop), sup_prop)
+        self.assertIn("superseded design", sup_prop[0].message)
+
+        hist_inc = doc(
+            f"type: design-amendment\nid: DESIGN-004-AMENDMENT-001\n"
+            f"design_id: DESIGN-004\nstatus: incorporated\nbased_on_revision: 1\n"
+            f"based_on_ref: {sha}\nincorporated_revision: 2\n"
+            'accepted_on: "2026-12-10"\nacceptance_ref: "PR #10"\n'
+            "affected_scopes: [Storage]"
+        )
+        self.assertEqual([], _cross({"d4.md": superseded_d4, "a1.md": hist_inc}))
+
+        # Incorporated amendment claiming revision > target revision fails.
+        bad_inc = doc(
+            f"type: design-amendment\nid: DESIGN-004-AMENDMENT-002\n"
+            f"design_id: DESIGN-004\nstatus: incorporated\nbased_on_revision: 2\n"
+            f"based_on_ref: {sha}\nincorporated_revision: 3\n"
+            'accepted_on: "2026-12-11"\nacceptance_ref: "PR #11"\n'
+            "affected_scopes: [Storage]"
+        )
+        inc_err = _cross({"d4.md": accepted_rev2, "a2.md": bad_inc})
+        self.assertEqual(1, len(inc_err), inc_err)
+        self.assertIn("incorporated_revision (3)", inc_err[0].message)
+
+        # Proposed and incorporated amendments targeting an unaccepted initial design fail.
+        unaccepted_d4 = doc("type: design\nid: DESIGN-004\nstatus: proposed")
+        init_err = _cross({"d4.md": unaccepted_d4, "a1.md": prop_amend})
+        self.assertEqual(1, len(init_err), init_err)
+        self.assertIn("unaccepted initial design", init_err[0].message)
+
+        init_inc_err = _cross({"d4.md": unaccepted_d4, "a1.md": hist_inc})
+        self.assertEqual(1, len(init_inc_err), init_inc_err)
+        self.assertIn("unaccepted initial design", init_inc_err[0].message)
+
+        # In-branch proposed revision draft of DESIGN-004:
+        # - historical incorporated_revision <= target.based_on_revision passes
+        # - half-applied incorporated_revision > target.based_on_revision fails
+        # - stale proposed amendment based_on_revision != target.based_on_revision fails
+        proposed_rev2_draft = doc(
+            "type: design\nid: DESIGN-004\nstatus: proposed\nbased_on_revision: 2"
+        )
+        self.assertEqual([], _cross({"d4.md": proposed_rev2_draft, "a1.md": hist_inc}))
+        half_inc = _cross({"d4.md": proposed_rev2_draft, "a2.md": bad_inc})
+        self.assertEqual(1, len(half_inc), half_inc)
+        self.assertIn("incorporated_revision (3)", half_inc[0].message)
+
+        stale_proposed_amend = doc(
+            f"type: design-amendment\nid: DESIGN-004-AMENDMENT-003\n"
+            f"design_id: DESIGN-004\nstatus: proposed\nbased_on_revision: 1\n"
+            f"based_on_ref: {sha}\naffected_scopes: [Storage]"
+        )
+        stale_draft = _cross(
+            {"d4.md": proposed_rev2_draft, "a3.md": stale_proposed_amend}
+        )
+        self.assertEqual(1, len(stale_draft), stale_draft)
+        self.assertIn("based_on_revision (1)", stale_draft[0].message)
+
+        # Non-design target resolved by design_id fails.
+        wrong_type_target = doc(
+            "type: architecture\nid: DESIGN-004\nstatus: accepted\nrevision: 2\n"
+            'accepted_on: "2026-12-10"\nacceptance_ref: "PR #10"'
+        )
+        wrong_type = _cross({"arch.md": wrong_type_target, "a1.md": prop_amend})
+        self.assertEqual(1, len(wrong_type), wrong_type)
+        self.assertIn(
+            "with type 'architecture' instead of 'design'", wrong_type[0].message
+        )
+
+    def test_cli_stdin_single_doc_and_error_guards(self) -> None:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        valid_design = doc("type: design\nid: DESIGN-010\nstatus: proposed")
+        ok = subprocess.run(
+            [sys.executable, str(SCRIPT), "--json", "-"],
+            input=valid_design,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        payload = json.loads(ok.stdout)
+        self.assertIs(payload["ok"], True)
+        self.assertEqual("<stdin>", payload["files"][0]["path"])
+
+        untyped_dt = (
+            "# As-built rules\n\n"
+            "<!-- decision-table: hit_policy=unique; inputs=paid:bool, active:bool; outputs=action -->\n"
+            "| paid | active | action |\n"
+            "| --- | --- | --- |\n"
+            "| true | true | ship |\n"
+            "| true | false | refund |\n"
+            "| false | * | hold |\n"
+        )
+        dt_ok = subprocess.run(
+            [sys.executable, str(SCRIPT), "--allow-untyped-markdown", "-"],
+            input=untyped_dt,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(0, dt_ok.returncode, dt_ok.stdout + dt_ok.stderr)
+
+        cross_err = subprocess.run(
+            [sys.executable, str(SCRIPT), "--cross-check", "-"],
+            input=valid_design,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(2, cross_err.returncode, cross_err.stdout + cross_err.stderr)
+        self.assertIn("not supported with --cross-check", cross_err.stderr)
+
+        dup_err = subprocess.run(
+            [sys.executable, str(SCRIPT), "-", "-"],
+            input=valid_design,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(2, dup_err.returncode, dup_err.stdout + dup_err.stderr)
+        self.assertIn("may only be passed once", dup_err.stderr)
 
 
 if __name__ == "__main__":

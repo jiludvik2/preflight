@@ -32,8 +32,6 @@ class DeployTests(unittest.TestCase):
             (skill / "child.md").write_text("[common](../../../shared/common.md)\n")
         (self.source / "shared").mkdir()
         (self.source / "shared" / "common.md").write_text("original\n")
-        (self.source / "config").mkdir()
-        (self.source / "config/model-roles.default.yaml").write_text("version: 2\n")
         (self.source / "pyproject.toml").write_text(
             '[project]\nname = "preflight-checks"\nversion = "0.7.0"\n'
         )
@@ -149,7 +147,7 @@ class DeployTests(unittest.TestCase):
                         operation,
                         "--target",
                         str(self.target),
-                        "preflight-execution",
+                        "unknown-skill",
                     ),
                 )
                 self.assertFalse(self.target.parent.exists())

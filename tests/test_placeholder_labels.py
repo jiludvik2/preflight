@@ -39,7 +39,7 @@ class CheckArtifactPlaceholderTests(unittest.TestCase):
             "type: design\nid: DESIGN-026\nstatus: proposed",
             (
                 "\n## Design\n\n"
-                "We group a set of five categories and track a request for FCA Listing Category.\n"
+                "We group a set of five categories and track a request for ISO Tariff Category.\n"
                 "Legacy columns `Tier 1`, `bucket_a`, and `Category 2` stay backticked.\n\n"
                 "```text\nTier 1 and Bucket A inside fenced block.\n```\n\n"
                 "## Alternatives\n\n- Compare Category 1 vs Category 2 options.\n\n"
@@ -309,6 +309,216 @@ class CheckArtifactPlaceholderTests(unittest.TestCase):
             self.assertIn(lbl, joined_cmt)
         self.assertNotIn("Tier 2", joined_cmt)
         self.assertNotIn("Bucket B", joined_cmt)
+
+    def test_h3_as_built_exemption_and_accepted_glossary_isolation(self) -> None:
+        adr_with_h3 = _doc(
+            "type: adr\nid: ADR-009\nstatus: proposed",
+            (
+                "\n## Context\n\n"
+                "### As-built observations\n\n"
+                "Observed Tier 1 and Bucket A in legacy records.\n\n"
+                "### Target behavior\n\n"
+                "Route requests under Category 2.\n\n"
+                "## Requirements\n\n- REQ-001-001: Keep customer labels explicit.\n\n"
+                "## Alternatives\n\n- Keep legacy labels.\n- Introduce explicit segments.\n\n"
+                "## Decision\n\nUse explicit customer segments.\n\n"
+                "## Justification\n\nAvoids ambiguous opaque codes.\n\n"
+                "## Consequences\n\nClearer reporting.\n\n"
+                "## Verification\n\nReview exported reports.\n\n"
+                "## References\n\n- None.\n"
+            ),
+        )
+        rep_adr = check_artifact.check_text(adr_with_h3, path="adr-009.md")
+        self.assertEqual(1, len(rep_adr.findings), rep_adr.findings)
+        self.assertIn("Category 2", rep_adr.findings[0].message)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            accepted_req = tmp_path / "req-001.md"
+            accepted_req.write_text(
+                _doc(
+                    "type: requirements\nid: REQUIREMENTS-001\nstatus: accepted\n"
+                    'revision: 1\naccepted_on: "2026-12-18"\nacceptance_ref: op',
+                    (
+                        "\n## Glossary\n\n"
+                        "- Tier 1 capital: core regulatory capital.\n\n"
+                        "### Common Equity Tier 1 (CET1)\n\n"
+                        "Core equity tier defined under Basel III.\n\n"
+                        "### As-built legacy labels\n\n"
+                        "- Bucket A: retired bucket name.\n"
+                    ),
+                ),
+                encoding="utf-8",
+            )
+            accepted_adr = tmp_path / "adr-001.md"
+            accepted_adr.write_text(
+                _doc(
+                    "type: adr\nid: ADR-001\nstatus: accepted\n"
+                    'accepted_on: "2026-12-18"\nacceptance_ref: op',
+                    (
+                        "\n## Context\n\n"
+                        "### Terminology\n\n"
+                        "- Category 2: statutory tariff class.\n\n"
+                        "## Requirements\n\n- REQ-001-002: Preserve tariff codes.\n\n"
+                        "## Alternatives\n\n- Custom labels.\n- Statutory classes.\n\n"
+                        "## Decision\n\nAdopt statutory tariff classes.\n\n"
+                        "## Justification\n\nAligns with external filings.\n\n"
+                        "## Consequences\n\nConsistent filings.\n\n"
+                        "## Verification\n\nValidate filing exports.\n\n"
+                        "## References\n\n- None.\n"
+                    ),
+                ),
+                encoding="utf-8",
+            )
+            ok_prop = tmp_path / "design-010.md"
+            ok_prop.write_text(
+                _doc(
+                    "type: design\nid: DESIGN-010\nstatus: proposed",
+                    "\n## Design\n\nMeasure Common Equity Tier 1 and Tier 1 capital under Category 2 rules.\n",
+                ),
+                encoding="utf-8",
+            )
+            res_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--cross-check",
+                    str(ok_prop),
+                    str(accepted_req),
+                    str(accepted_adr),
+                ],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+            leak_prop = tmp_path / "design-011.md"
+            leak_prop.write_text(
+                _doc(
+                    "type: design\nid: DESIGN-011\nstatus: proposed",
+                    "\n## Design\n\nRoute Bucket A into Tier 1 capital.\n",
+                ),
+                encoding="utf-8",
+            )
+            res_leak = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--cross-check",
+                    str(leak_prop),
+                    str(accepted_req),
+                    str(accepted_adr),
+                ],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            self.assertEqual(1, res_leak.returncode, res_leak.stdout + res_leak.stderr)
+            self.assertIn("Bucket A", res_leak.stdout)
+
+    def test_bold_period_glossary_leadins_and_non_term_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+            glossary = tmp_path / "glossary.md"
+            glossary.write_text(
+                (
+                    "# Glossary\n\n"
+                    "- **Tier 1 capital.** Core equity under Basel III: common shares and retained earnings.\n"
+                    "- **Category 2**. Secondary statutory class — requires dual review.\n"
+                    "- **Bucket A.** High-priority queue (SLA - 5 seconds).\n"
+                    "- **Note.** Tier 1: forbidden.\n"
+                    "- **Note: Never use Tier 1.**\n"
+                ),
+                encoding="utf-8",
+            )
+            prop = tmp_path / "design-030.md"
+            prop.write_text(
+                _doc(
+                    "type: design\nid: DESIGN-030\nstatus: proposed",
+                    "\n## Design\n\nApply Tier 1 capital, Category 2, and Bucket A rules.\n",
+                ),
+                encoding="utf-8",
+            )
+            res_ok = subprocess.run(
+                [sys.executable, str(SCRIPT), "--glossary", str(glossary), str(prop)],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+            bare = tmp_path / "design-031.md"
+            bare.write_text(
+                _doc(
+                    "type: design\nid: DESIGN-031\nstatus: proposed",
+                    "\n## Design\n\nRoute Tier 1 receipts.\n",
+                ),
+                encoding="utf-8",
+            )
+            res_bare = subprocess.run(
+                [sys.executable, str(SCRIPT), "--glossary", str(glossary), str(bare)],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(1, res_bare.returncode, res_bare.stdout + res_bare.stderr)
+            self.assertIn("Tier 1", res_bare.stdout)
+
+            accepted_req = tmp_path / "req-030.md"
+            accepted_req.write_text(
+                _doc(
+                    "type: requirements\n"
+                    "id: REQUIREMENTS-030\n"
+                    "status: accepted\n"
+                    "revision: 1\n"
+                    'accepted_on: "2026-12-10"\n'
+                    'acceptance_ref: "PR #30"',
+                    (
+                        "\n## Glossary\n\n"
+                        "- **Tier 1 capital.** Core equity: common shares.\n"
+                        "- **Category 2**. Secondary class — dual review.\n"
+                        "- **Bucket A.** High-priority queue (SLA - 5 seconds).\n"
+                        "- **Note.** Tier 1: forbidden.\n"
+                        "- **Note: Never use Tier 1.**\n"
+                    ),
+                ),
+                encoding="utf-8",
+            )
+            res_cross_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--cross-check",
+                    str(prop),
+                    str(accepted_req),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(
+                0, res_cross_ok.returncode, res_cross_ok.stdout + res_cross_ok.stderr
+            )
+            res_cross_bare = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--cross-check",
+                    str(bare),
+                    str(accepted_req),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(
+                1,
+                res_cross_bare.returncode,
+                res_cross_bare.stdout + res_cross_bare.stderr,
+            )
+            self.assertIn("Tier 1", res_cross_bare.stdout)
 
 
 if __name__ == "__main__":

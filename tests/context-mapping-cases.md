@@ -16,12 +16,12 @@ Use this accepted scenario:
 > result without owning the refund decision. Billing and Refund Policy must participate when the
 > supplied eligibility meanings change.
 
-Ask for contextual analysis in a proposed domain definition, with no map request. Check that the
-actor preserves the distinct cancellation meanings, fact and decision ownership, information limit
-and participation obligations. During Draft or substantive Revise, include a context map when those
-material meaning boundaries and relationships need it; Review and Validate remain read-only.
+Ask the actor to draft a proposed domain definition, with no map request. Check that it selects
+and includes a context map in the owning result because material meanings and translations differ.
+It must preserve the distinct cancellation meanings, fact and decision ownership, information limit
+and participation obligations, even though these source rules are settled. Do not require a separate map file.
 
-Then explicitly request a context-map diagram for the same concern. Check that it includes editable
+Also exercise an explicit context-map request for the same concern. Check that it includes editable
 source, useful context scopes and labelled relationships. It must not imply that booking cancellation
 proves reversed payment, send clinical details across the boundary, or turn contexts into services.
 Check semantic fidelity separately from exact diagram syntax, visual rendering and viewer support.
@@ -44,8 +44,9 @@ An unavailable renderer limits rendering evidence, not established domain meanin
 
 Use each pack's existing required checks and skill metadata/reference validation. Install only into
 a disposable target and confirm the installed entrypoint reaches the context-analysis and context-map
-guidance, including links between semantic, modelling and shared references. Preserve old heading
-anchors and verify that shipping model presets and helper implementations are unchanged.
+guidance, including links between semantic, modelling and shared references. Confirm links and heading
+anchors resolve across semantic, modelling, and `_shared` references, and run the pack's deterministic
+checker suite.
 
 For any quality-improvement claim, use a separate actor on the prior skill with the same source and
 request. Compare concrete semantic outcomes, not report length or terminology counts. A bounded

@@ -1,4 +1,4 @@
-"""Body-level structural lints for ADRs, decision tables, and prose shorthand."""
+"""Body-level structural lints for ADRs, decision tables, placeholders, and durable scope."""
 
 from __future__ import annotations
 
@@ -35,9 +35,7 @@ _HISTORICAL_RECOVERY_RE = re.compile(
     r"\b(?:historical recovery|undocumented rationale|alternatives (?:are|were) unknown)\b",
     re.IGNORECASE,
 )
-_DECISION_TABLE_HEADING_RE = re.compile(r"\bdecision\s+table\b", re.IGNORECASE)
 _DT_HEADER_RE = re.compile(r"<!--\s*decision-table:\s*(.*?)\s*-->", re.DOTALL)
-_MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
 _MD_LINK_KEEP_LABEL_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _LEADING_SEC_NUM_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
 _H2_H3_RE = re.compile(r"^ {0,3}(#{2,3})\s+(.*?)\s*(?:#+\s*)?$")
@@ -81,12 +79,6 @@ _GLOSSARY_SECTION_WORDS = frozenset(
         "domain terms",
         "vocabulary",
     }
-)
-_PROSE_SHORTHAND_RE = re.compile(
-    r"\b(?:(?P<inf>to)\s+)?(?:apply|enforce|follow|satisfy|comply\s+with)\s+"
-    r"(?:`(?P<bt>(?:ADR|DESIGN|REQUIREMENTS|ARCH|API)-\d{3,}(?:-D\d+)?)`|"
-    r"(?P<bare>(?:ADR|DESIGN|REQUIREMENTS|ARCH|API)-\d{3,}(?:-D\d+)?)\b)",
-    re.IGNORECASE,
 )
 _TABLE_SEP_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _WILDCARDS = frozenset({"*", "ANY"})
@@ -409,19 +401,10 @@ def _validate_row_cells(
 def _validate_one_decision_table(
     path: str,
     start_line: int,
-    header_raw: str | None,
+    header_raw: str,
     headers: list[str],
     data_rows: Sequence[tuple[int, list[str]]],
 ) -> list[Finding]:
-    if header_raw is None:
-        return [
-            Finding(
-                path,
-                start_line,
-                "decision table requires a typed '<!-- decision-table: "
-                "hit_policy=...; inputs=...; outputs=... -->' declaration",
-            )
-        ]
     spec = _parse_dt_header(header_raw)
     if spec is None:
         return [
@@ -433,13 +416,13 @@ def _validate_one_decision_table(
             )
         ]
     findings: list[Finding] = []
-    if len(spec.inputs) < 2 or len(data_rows) < 4:
+    if len(spec.inputs) < 2 or len(data_rows) < 3:
         findings.append(
             Finding(
                 path,
                 start_line,
                 f"decision table has {len(spec.inputs)} input(s) and {len(data_rows)} "
-                "data row(s) (minimum 2 inputs and 4 rows); replace trivial tables "
+                "data row(s) (minimum 2 inputs and 3 rows); replace trivial tables "
                 "with concise prose rules",
             )
         )
@@ -485,22 +468,25 @@ def _collect_table_at(
 def check_decision_tables(
     body_lines: Sequence[tuple[int, str]], path: str
 ) -> list[Finding]:
-    """Validate typed decision-table contracts, row counts, domains, and uniqueness."""
+    """Validate opt-in typed decision-table contracts, row counts, domains, and uniqueness."""
     findings: list[Finding] = []
-    under_dt_heading = False
     pending_header: tuple[int, str] | None = None
     idx = 0
     while idx < len(body_lines):
         line_no, raw = body_lines[idx]
         s = raw.strip()
-        if m_head := _at.HEADING_RE.match(raw):
-            under_dt_heading = bool(_DECISION_TABLE_HEADING_RE.search(m_head.group(1)))
-            pending_header = None
-            idx += 1
-            continue
         if s.startswith("<!--"):
             comment_text, next_idx = consume_html_comment(body_lines, idx)
             if m_dt := _DT_HEADER_RE.search(comment_text):
+                if pending_header is not None:
+                    findings.append(
+                        Finding(
+                            path,
+                            pending_header[0],
+                            "orphaned '<!-- decision-table: ... -->' declaration is not "
+                            "immediately followed by a valid Markdown table",
+                        )
+                    )
                 pending_header = (line_no, m_dt.group(1))
             idx = next_idx
             continue
@@ -509,23 +495,39 @@ def check_decision_tables(
             and (tbl := _collect_table_at(body_lines, idx)) is not None
         ):
             headers, rows, next_idx = tbl
-            if under_dt_heading or pending_header is not None:
+            if pending_header is not None:
                 findings.extend(
                     _validate_one_decision_table(
                         path,
                         line_no,
-                        pending_header[1] if pending_header else None,
+                        pending_header[1],
                         headers,
                         rows,
                     )
                 )
-                under_dt_heading = False
                 pending_header = None
             idx = next_idx
             continue
-        if s:
+        if s and pending_header is not None:
+            findings.append(
+                Finding(
+                    path,
+                    pending_header[0],
+                    "orphaned '<!-- decision-table: ... -->' declaration is not "
+                    "immediately followed by a valid Markdown table",
+                )
+            )
             pending_header = None
         idx += 1
+    if pending_header is not None:
+        findings.append(
+            Finding(
+                path,
+                pending_header[0],
+                "orphaned '<!-- decision-table: ... -->' declaration is not "
+                "immediately followed by a valid Markdown table",
+            )
+        )
     return findings
 
 
@@ -548,21 +550,28 @@ def _is_glossary_heading(title: str) -> bool:
 def extract_accepted_doc_terms(
     body_lines: Sequence[tuple[int, str]],
 ) -> frozenset[str]:
-    """Harvest approved multi-word terms from an accepted artifact's comments and glossary sections."""
+    """Harvest approved terms from an accepted artifact's comments and glossary sections."""
     visible_lines, comments = strip_html_comments(body_lines)
     terms = extract_terms_from_comments(comments, HTML_APPROVED_TERMS_RE)
     glossary_lines: list[tuple[int, str]] = []
-    in_glossary = False
+    in_h2_glossary = False
+    in_h3_glossary = False
+    skip_h2 = False
+    skip_h3 = False
     for line_no, visible in visible_lines:
-        if not visible.lstrip().startswith("###") and (
-            m := _at.ADR_H2_RE.match(visible)
-        ):
-            title = re.sub(r"(?:^|\s+)#+$", "", (m.group(1) or "").strip()).strip()
-            in_glossary = not _is_skipped_placeholder_heading(
-                title
-            ) and _is_glossary_heading(title)
-            continue
-        if in_glossary:
+        if (m_sec := _H2_H3_RE.match(visible)) is not None:
+            level, title = len(m_sec.group(1)), m_sec.group(2).strip()
+            skipped = _is_skipped_placeholder_heading(title)
+            is_glos = not skipped and _is_glossary_heading(title)
+            if level == 2:
+                skip_h2, skip_h3 = skipped, False
+                in_h2_glossary, in_h3_glossary = is_glos, False
+            else:
+                skip_h3 = skipped
+                in_h3_glossary = is_glos
+            if level == 2 or skipped or is_glos:
+                continue
+        if not (skip_h2 or skip_h3) and (in_h2_glossary or in_h3_glossary):
             glossary_lines.append((line_no, visible))
     terms.update(collect_declared_terms(glossary_lines, allow_plain_csv=False))
     return frozenset(terms)
@@ -584,15 +593,18 @@ def check_unapproved_placeholder_labels(
         comments, HTML_APPROVED_TERMS_RE
     )
     findings: list[Finding] = []
-    skip_section = False
+    skip_h2 = False
+    skip_h3 = False
     seen: set[tuple[int, str]] = set()
     for line_no, visible in visible_lines:
-        if not visible.lstrip().startswith("###") and (
-            m := _at.ADR_H2_RE.match(visible)
-        ):
-            title = re.sub(r"(?:^|\s+)#+$", "", (m.group(1) or "").strip()).strip()
-            skip_section = _is_skipped_placeholder_heading(title)
-        if skip_section:
+        if (m_sec := _H2_H3_RE.match(visible)) is not None:
+            level, title = len(m_sec.group(1)), m_sec.group(2).strip()
+            skipped = _is_skipped_placeholder_heading(title)
+            if level == 2:
+                skip_h2, skip_h3 = skipped, False
+            else:
+                skip_h3 = skipped
+        if skip_h2 or skip_h3:
             continue
         cleaned = re.sub(r"[ \t]+", " ", INLINE_CODE_RE.sub(" CODE ", visible))
         cleaned_lower = cleaned.lower()
@@ -612,34 +624,6 @@ def check_unapproved_placeholder_labels(
                     "or '<!-- preflight:approved-terms ...; source=... -->'",
                 )
             )
-    return findings
-
-
-def check_prose_shorthand(
-    body_lines: Sequence[tuple[int, str]], path: str
-) -> list[Finding]:
-    """Flag unlinked shorthand obligations delegating to bare governance IDs."""
-    findings: list[Finding] = []
-    in_references = False
-    for line_no, raw in body_lines:
-        if not raw.lstrip().startswith("###") and (m := _at.ADR_H2_RE.match(raw)):
-            title = re.sub(r"(?:^|\s+)#+$", "", (m.group(1) or "").strip()).strip()
-            in_references = title.lower() == "references"
-            continue
-        if in_references or raw.rstrip().endswith(":"):
-            continue
-        stripped = _MD_LINK_RE.sub(" LINK ", raw)
-        findings.extend(
-            Finding(
-                path,
-                line_no,
-                f"unlinked shorthand obligation {match.group(0)!r}; state the "
-                "concrete rule in plain language and cite the governing artifact "
-                "as a linked reference",
-            )
-            for match in _PROSE_SHORTHAND_RE.finditer(stripped)
-            if match.group("inf") is None
-        )
     return findings
 
 
