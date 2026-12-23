@@ -49,15 +49,12 @@ FORBIDDEN_WORD_EXACT = (r"\bz3\b", r"\bZ3\b")
 PRIVATE_CONSUMER_LEAKS = (
     "llm-quant-factory",
     "MarketData",
+    "AutoAlpha",
+    "SecurityEvidence",
     "EcbDailyFx",
     "PLAN-R03",
     "TAKEOVER_OFFEROR",
-    "issuer event intensities",
     "FCA Listing",
-    "register signals",
-    "register outputs",
-    "Bronze",
-    "Silver tables",
 )
 
 

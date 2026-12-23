@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate structural invariants of Mermaid flowcharts, statecharts, ERDs, and class diagrams."""
+"""Validate structural invariants of Mermaid flowcharts, statecharts, ERDs, class diagrams, and C4Context."""
 
 from __future__ import annotations
 
@@ -21,9 +21,7 @@ import _mermaid_models as _mm  # noqa: E402
 from _preflight_io import (  # noqa: E402
     MAX_BYTES as MAX_BYTES,
     IoError,
-    extract_glossary_terms,
     iter_fenced_blocks,
-    read_regular_text as _io_read_regular_text,
     read_source_text as _io_read_source_text,
     unwrap_mermaid_label,
 )
@@ -32,6 +30,7 @@ _FLOWCHART_RE = re.compile(r"^(?:flowchart|graph)\b", re.IGNORECASE)
 _STATECHART_RE = re.compile(r"^stateDiagram(?:-v2)?\b", re.IGNORECASE)
 _ERD_RE = re.compile(r"^erDiagram\b", re.IGNORECASE)
 _CLASS_RE = re.compile(r"^classDiagram\b", re.IGNORECASE)
+_C4_CONTEXT_RE = re.compile(r"^C4Context\b", re.IGNORECASE)
 _SKIPPED_HEADERS = frozenset(
     {
         "sequencediagram",
@@ -43,7 +42,6 @@ _SKIPPED_HEADERS = frozenset(
         "timeline",
         "quadrantchart",
         "requirementdiagram",
-        "c4context",
         "c4container",
         "c4component",
         "c4dynamic",
@@ -146,14 +144,15 @@ def _strip_comment(line: str) -> str:
 
 def _classify_header(hdr_text: str, hdr_line: int) -> tuple[str, str]:
     tok = hdr_text.split()[0].rstrip(";")
-    if _FLOWCHART_RE.match(hdr_text):
-        return "flowchart", tok
-    if _STATECHART_RE.match(hdr_text):
-        return "statechart", tok
-    if _ERD_RE.match(hdr_text):
-        return "erd", tok
-    if _CLASS_RE.match(hdr_text):
-        return "classdiagram", tok
+    for pat, kind in (
+        (_FLOWCHART_RE, "flowchart"),
+        (_STATECHART_RE, "statechart"),
+        (_ERD_RE, "erd"),
+        (_CLASS_RE, "classdiagram"),
+        (_C4_CONTEXT_RE, "c4context"),
+    ):
+        if pat.match(hdr_text):
+            return kind, tok
     if tok.lower() in _SKIPPED_HEADERS:
         return "skipped", tok
     raise InputError(
@@ -228,6 +227,7 @@ def _extract_blocks(text: str, source: str) -> list[_RawBlock]:
                     or _STATECHART_RE.match(s)
                     or _ERD_RE.match(s)
                     or _CLASS_RE.match(s)
+                    or _C4_CONTEXT_RE.match(s)
                     or s.split()[0].rstrip(";").lower() in _SKIPPED_HEADERS
                 )
                 break
@@ -504,12 +504,41 @@ def _flowchart_cycle_findings(
     return findings
 
 
+def _flowchart_dependency_cycle_findings(
+    b_idx: int,
+    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
+    rev: dict[str, list[str]],
+) -> list[dict[str, object]]:
+    ts: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
+    for n in nodes:
+        ts.add(n, *rev[n])
+    try:
+        ts.prepare()
+    except graphlib.CycleError as err:
+        raw_cyc: list[str] = list(err.args[1])[:-1]
+        idx_of = {n: i for i, n in enumerate(nodes)}
+        pos = min(range(len(raw_cyc)), key=lambda i: idx_of[raw_cyc[i]])
+        cyc = [*raw_cyc[pos:], *raw_cyc[:pos], raw_cyc[pos]]
+        ln = min(nodes[v][0] for v in cyc[:-1])
+        return [
+            _finding(
+                b_idx,
+                ln,
+                "dependency_cycle",
+                f"dependency cycle detected: {' -> '.join(cyc)}",
+                {"nodes": cyc[:-1], "path": cyc},
+            )
+        ]
+    return []
+
+
 def _lint_flowchart(
     b_idx: int,
     nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
     edges: list[tuple[str, str, str, str, int]],
     *,
     acyclic: bool,
+    control_flow: bool = False,
 ) -> list[dict[str, object]]:
     adj: dict[str, list[str]] = {n: [] for n in nodes}
     rev: dict[str, list[str]] = {n: [] for n in nodes}
@@ -555,29 +584,11 @@ def _lint_flowchart(
                         {"source": e[0], "target": e[1]},
                     )
                 )
-    entries = [n for n in nodes if not rev[n] and adj[n]]
-    findings.extend(_flowchart_cycle_findings(b_idx, nodes, adj, rev, entries))
+    if control_flow:
+        entries = [n for n in nodes if not rev[n] and adj[n]]
+        findings.extend(_flowchart_cycle_findings(b_idx, nodes, adj, rev, entries))
     if acyclic:
-        ts: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
-        for n in nodes:
-            ts.add(n, *rev[n])
-        try:
-            ts.prepare()
-        except graphlib.CycleError as err:
-            raw_cyc: list[str] = list(err.args[1])[:-1]
-            idx_of = {n: i for i, n in enumerate(nodes)}
-            pos = min(range(len(raw_cyc)), key=lambda i: idx_of[raw_cyc[i]])
-            cyc = [*raw_cyc[pos:], *raw_cyc[:pos], raw_cyc[pos]]
-            ln = min(nodes[v][0] for v in cyc[:-1])
-            findings.append(
-                _finding(
-                    b_idx,
-                    ln,
-                    "dependency_cycle",
-                    f"dependency cycle detected: {' -> '.join(cyc)}",
-                    {"nodes": cyc[:-1], "path": cyc},
-                )
-            )
+        findings.extend(_flowchart_dependency_cycle_findings(b_idx, nodes, rev))
     return findings
 
 
@@ -829,9 +840,8 @@ def _summary(blk: _RawBlock, status: str, n_cnt: int, e_cnt: int) -> dict[str, o
 @dataclass(frozen=True)
 class _LintOpts:
     acyclic: bool = False
-    allow_traceability_ids: bool = False
+    control_flow: bool = False
     normalized_erd: bool = False
-    approved_terms: frozenset[str] = frozenset()
 
 
 def _analyze_block(
@@ -841,61 +851,31 @@ def _analyze_block(
         return _summary(blk, "skipped_diagram_type", 0, 0), []
     if blk.kind == "flowchart":
         nodes, edges = _parse_flowchart(blk)
-        findings = _lint_flowchart(blk.block_index, nodes, edges, acyclic=opts.acyclic)
-        findings.extend(
-            _mm.lint_flowchart_opaque_ids(
-                blk.block_index,
-                blk.body_lines,
-                nodes,
-                edges,
-                allow_traceability_ids=opts.allow_traceability_ids,
-            )
+        n_cnt, e_cnt = len(nodes), len(edges)
+        findings = _lint_flowchart(
+            blk.block_index,
+            nodes,
+            edges,
+            acyclic=opts.acyclic,
+            control_flow=opts.control_flow,
         )
-        findings.extend(
-            _mm.lint_flowchart_placeholders(
-                blk.block_index,
-                blk.body_lines,
-                nodes,
-                edges,
-                approved_terms=opts.approved_terms,
-            )
-        )
-        return _summary(blk, "checked", len(nodes), len(edges)), findings
-    if blk.kind == "erd":
+    elif blk.kind == "erd":
         n_cnt, e_cnt, findings = _mm.lint_erd_block(
             blk.block_index, blk.body_lines, normalized_erd=opts.normalized_erd
         )
-        return _summary(blk, "checked", n_cnt, e_cnt), findings
-    if blk.kind == "classdiagram":
+    elif blk.kind == "classdiagram":
         n_cnt, e_cnt, findings = _mm.lint_class_diagram_block(
             blk.block_index, blk.body_lines
         )
-        return _summary(blk, "checked", n_cnt, e_cnt), findings
-    regs = _parse_statechart(blk)
-    n_cnt = len({s for r in regs.values() for s in r.states})
-    e_cnt = sum(len(r.transitions) for r in regs.values())
-    findings = _lint_statechart(blk.block_index, regs)
-    all_trans = [
-        (src, dst, lbl, ln)
-        for r in regs.values()
-        for src, dst, lbl, _, ln in r.transitions
-    ]
-    findings.extend(
-        _mm.lint_statechart_opaque_ids(
-            blk.block_index,
-            blk.body_lines,
-            all_trans,
-            allow_traceability_ids=opts.allow_traceability_ids,
+    elif blk.kind == "c4context":
+        n_cnt, e_cnt, findings = _mm.lint_c4_context_block(
+            blk.block_index, blk.body_lines
         )
-    )
-    findings.extend(
-        _mm.lint_statechart_placeholders(
-            blk.block_index,
-            blk.body_lines,
-            all_trans,
-            approved_terms=opts.approved_terms,
-        )
-    )
+    else:
+        regs = _parse_statechart(blk)
+        n_cnt = len({s for r in regs.values() for s in r.states})
+        e_cnt = sum(len(r.transitions) for r in regs.values())
+        findings = _lint_statechart(blk.block_index, regs)
     return _summary(blk, "checked", n_cnt, e_cnt), findings
 
 
@@ -928,10 +908,81 @@ def _analyze(
     return summaries, findings
 
 
+def _print_text_result(
+    source: str,
+    summaries: Sequence[dict[str, object]],
+    findings: Sequence[dict[str, object]],
+) -> None:
+    if not summaries:
+        print(f"PASS {source} (no mermaid blocks)")
+    elif not findings:
+        checked = sum(s["status"] == "checked" for s in summaries)
+        print(f"PASS {source} ({checked} checked block(s))")
+    else:
+        for f in findings:
+            ln = f["line"]
+            print(
+                f"{source}:{ln}: [{f['code']}] {f['message']}"
+                if ln is not None
+                else f"{source}: [{f['code']}] {f['message']}"
+            )
+
+
+def _emit_results(
+    results: Sequence[tuple[str, list[dict[str, object]], list[dict[str, object]]]],
+    *,
+    as_json: bool,
+) -> int:
+    ok = all(not findings for _, _, findings in results)
+    if as_json:
+        if len(results) == 1:
+            source, summaries, findings = results[0]
+            payload: dict[str, object] = {
+                "ok": ok,
+                "path": source,
+                "blocks": summaries,
+                "findings": findings,
+            }
+        else:
+            payload = {
+                "ok": ok,
+                "files": [
+                    {
+                        "path": source,
+                        "ok": not findings,
+                        "blocks": summaries,
+                        "findings": findings,
+                    }
+                    for source, summaries, findings in results
+                ],
+            }
+        print(json.dumps(payload, indent=2))
+    else:
+        for source, summaries, findings in results:
+            _print_text_result(source, summaries, findings)
+    return 0 if ok else 1
+
+
+def _run_sources(
+    sources: Sequence[str], block_index: int | None, *, opts: _LintOpts
+) -> list[tuple[str, list[dict[str, object]], list[dict[str, object]]]]:
+    if sources.count("-") > 1:
+        raise InputError("stdin ('-') may only be passed once")
+    if len(sources) > 1 and block_index is not None:
+        raise InputError("--block-index requires a single PATH")
+    return [
+        (src, *_analyze(src, block_index if len(sources) == 1 else None, opts=opts))
+        for src in sources
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "source", metavar="PATH", help="Markdown file, .mmd file, or '-' for stdin"
+        "sources",
+        metavar="PATH",
+        nargs="+",
+        help="Markdown file(s), .mmd file(s), or '-' for stdin",
     )
     parser.add_argument(
         "--block-index", type=int, default=None, help="0-based Mermaid block index"
@@ -940,9 +991,9 @@ def main(argv: list[str] | None = None) -> int:
         "--acyclic", action="store_true", help="fail if a flowchart contains any cycle"
     )
     parser.add_argument(
-        "--allow-traceability-ids",
+        "--control-flow",
         action="store_true",
-        help="allow governance artifact IDs inside workflow nodes and guards",
+        help="check flowchart blocks for control-flow trap_cycle and unreachable_cycle",
     )
     parser.add_argument(
         "--normalized-erd",
@@ -950,75 +1001,34 @@ def main(argv: list[str] | None = None) -> int:
         help="enforce normalized 1:N ERD checks even on attribute-free ERDs",
     )
     parser.add_argument(
-        "--glossary",
-        action="append",
-        type=Path,
-        default=[],
-        help="governing glossary or dictionary file supplying approved domain terms",
-    )
-    parser.add_argument(
         "--json", dest="as_json", action="store_true", help="emit JSON report"
     )
     args = parser.parse_args(argv)
+    opts = _LintOpts(
+        acyclic=args.acyclic,
+        control_flow=args.control_flow,
+        normalized_erd=args.normalized_erd,
+    )
     try:
-        approved: set[str] = set()
-        for gpath in args.glossary:
-            try:
-                approved.update(extract_glossary_terms(_io_read_regular_text(gpath)))
-            except IoError as error:
-                raise InputError(str(error)) from error
-        opts = _LintOpts(
-            acyclic=args.acyclic,
-            allow_traceability_ids=args.allow_traceability_ids,
-            normalized_erd=args.normalized_erd,
-            approved_terms=frozenset(approved),
-        )
-        summaries, findings = _analyze(args.source, args.block_index, opts=opts)
+        results = _run_sources(args.sources, args.block_index, opts=opts)
     except InputError as error:
         if args.as_json:
-            print(
-                json.dumps(
-                    {
-                        "ok": False,
-                        "path": args.source,
-                        "error": str(error),
-                        "blocks": [],
-                        "findings": [],
-                    },
-                    indent=2,
-                )
+            err_payload: dict[str, object] = (
+                {
+                    "ok": False,
+                    "path": args.sources[0],
+                    "error": str(error),
+                    "blocks": [],
+                    "findings": [],
+                }
+                if len(args.sources) == 1
+                else {"ok": False, "error": str(error), "files": []}
             )
+            print(json.dumps(err_payload, indent=2))
         else:
             print(f"error: {error}", file=sys.stderr)
         return 2
-    ok = not findings
-    if args.as_json:
-        print(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "path": args.source,
-                    "blocks": summaries,
-                    "findings": findings,
-                },
-                indent=2,
-            )
-        )
-    elif not summaries:
-        print(f"PASS {args.source} (no mermaid blocks)")
-    elif ok:
-        print(
-            f"PASS {args.source} ({sum(s['status'] == 'checked' for s in summaries)} checked block(s))"
-        )
-    else:
-        for f in findings:
-            ln = f["line"]
-            print(
-                f"{args.source}:{ln}: [{f['code']}] {f['message']}"
-                if ln is not None
-                else f"{args.source}: [{f['code']}] {f['message']}"
-            )
-    return 0 if ok else 1
+    return _emit_results(results, as_json=args.as_json)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,8 @@ architecture style or pattern. A logical component need not have its own process
 Domain boundaries inform the design without automatically requiring separate services.
 
 Architecture documents created or revised with the skill include an editable C4 system context
-diagram. Other useful views are selected from the technical content without a separate modelling request. Compare alternatives using the same
+diagram and stay strictly structural without per-library technology tables or mirrored ADR
+lifecycle statuses. Other useful views are selected from the technical content without a separate modelling request. Compare alternatives using the same
 representative workflow, including failure and recovery where material. See the
 [architecture guidance](references/architecture.md).
 
@@ -73,7 +74,9 @@ For example:
 > $design-solution Draft an ADR comparing these persistence options.
 
 Use an architectural decision record, or ADR, for an architectural choice that needs a durable
-record. The skill follows repository conventions and groups commitments around the decision being
+record. The skill follows repository conventions, tracks main technology ADR coverage (with any
+persistent technology-to-ADR index kept in the ADR index rather than `ARCH-NNN`), records optional
+`premises` and `recommended_by` metadata, and groups commitments around the decision being
 made. It does not require an ADR for every component, algorithm, or routine upgrade.
 
 For historical recovery, ask for the evidence supporting the recorded rationale. Existing use of a
@@ -107,7 +110,7 @@ The supported views include:
 | Design question | Suitable model |
 | --- | --- |
 | Who uses the system, and what external systems interact with it? | C4 system context. |
-| Which components own responsibilities, and how do they connect? | Component flowchart. |
+| Which components own responsibilities, and how do they connect? | Component flowchart (persistent stores as cylinders, one declared arrow-direction convention outside the fence). |
 | Where do runtime instances run, and how are they isolated? | Mermaid C4Deployment. |
 | Which concepts or entities relate? | Conceptual class or entity-relationship model. |
 | Who interacts, and in what order? | Sequence diagram. |

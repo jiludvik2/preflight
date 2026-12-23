@@ -90,6 +90,12 @@ flowchart TD
         self.assertEqual(0, res_text.returncode, res_text.stdout + res_text.stderr)
         self.assertTrue(res_text.stdout.startswith("PASS "))
 
+        res_cf = self.run_cli("--json", "--control-flow", doc)
+        self.assertEqual(0, res_cf.returncode, res_cf.stdout + res_cf.stderr)
+        cf_payload = json.loads(res_cf.stdout)
+        self.assertIs(cf_payload["ok"], True)
+        self.assertEqual([], cf_payload["findings"])
+
     def test_flowchart_trap_cycle_including_self_loop(self) -> None:
         doc = self.write(
             "trap_cycle.md",
@@ -102,7 +108,13 @@ flowchart TD
 ```
 """,
         )
-        res = self.run_cli("--json", doc)
+        res_default = self.run_cli("--json", doc)
+        self.assertEqual(
+            0, res_default.returncode, res_default.stdout + res_default.stderr
+        )
+        self.assertEqual([], json.loads(res_default.stdout)["findings"])
+
+        res = self.run_cli("--json", "--control-flow", doc)
         self.assertEqual(1, res.returncode)
         payload = json.loads(res.stdout)
         self.assertIs(payload["ok"], False)
@@ -119,7 +131,15 @@ graph LR
 ```
 """,
         )
-        res_self = self.run_cli("--json", self_loop_doc)
+        res_self_default = self.run_cli("--json", self_loop_doc)
+        self.assertEqual(
+            0,
+            res_self_default.returncode,
+            res_self_default.stdout + res_self_default.stderr,
+        )
+        self.assertEqual([], json.loads(res_self_default.stdout)["findings"])
+
+        res_self = self.run_cli("--json", "--control-flow", self_loop_doc)
         self.assertEqual(1, res_self.returncode)
         self_payload = json.loads(res_self.stdout)
         self.assertEqual(["trap_cycle"], [f["code"] for f in self_payload["findings"]])
@@ -203,7 +223,13 @@ flowchart TD
 ```
 """,
         )
-        res = self.run_cli("--json", doc)
+        res_default = self.run_cli("--json", doc)
+        self.assertEqual(
+            0, res_default.returncode, res_default.stdout + res_default.stderr
+        )
+        self.assertEqual([], json.loads(res_default.stdout)["findings"])
+
+        res = self.run_cli("--json", "--control-flow", doc)
         self.assertEqual(1, res.returncode)
         payload = json.loads(res.stdout)
         codes = [f["code"] for f in payload["findings"]]
@@ -212,6 +238,118 @@ flowchart TD
         self.assertEqual(
             ["Island1", "Island2"], payload["findings"][0]["witness"]["nodes"]
         )
+
+    def test_flowchart_reciprocal_structural_maps_and_block_index_control_flow(
+        self,
+    ) -> None:
+        context_map = self.write(
+            "context_map.md",
+            """
+```mermaid
+flowchart LR
+  AGMT[Agreements] -->|policy terms| CLMS[Claims]
+  CLMS -->|claim reserve| FASS[Finance Assessment]
+  FASS -->|settlement verdict| CLMS
+```
+""",
+        )
+        res_ctx = self.run_cli("--json", context_map)
+        self.assertEqual(0, res_ctx.returncode, res_ctx.stdout + res_ctx.stderr)
+        self.assertEqual([], json.loads(res_ctx.stdout)["findings"])
+
+        webhook_map = self.write(
+            "webhook_map.md",
+            """
+```mermaid
+flowchart LR
+  Merchant -->|submit order| Checkout
+  Checkout -->|charge request| Gateway
+  Gateway -->|webhook status| Checkout
+```
+""",
+        )
+        res_wh = self.run_cli("--json", webhook_map)
+        self.assertEqual(0, res_wh.returncode, res_wh.stdout + res_wh.stderr)
+        self.assertEqual([], json.loads(res_wh.stdout)["findings"])
+
+        mixed = self.write(
+            "mixed_flowcharts.md",
+            """
+```mermaid
+flowchart LR
+  AGMT --> CLMS
+  CLMS --> FASS
+  FASS --> CLMS
+```
+
+```mermaid
+flowchart TD
+  Start --> RetryA
+  RetryA --> RetryB
+  RetryB --> RetryA
+```
+
+```mermaid
+flowchart TD
+  Start --> Try
+  Try --> Check{Resolved?}
+  Check -->|retry| Try
+  Check -->|yes| Done
+```
+""",
+        )
+        res_mixed = self.run_cli("--json", mixed)
+        self.assertEqual(0, res_mixed.returncode, res_mixed.stdout + res_mixed.stderr)
+        self.assertEqual([], json.loads(res_mixed.stdout)["findings"])
+
+        res_b1 = self.run_cli("--json", "--block-index", "1", "--control-flow", mixed)
+        self.assertEqual(1, res_b1.returncode)
+        b1_findings = json.loads(res_b1.stdout)["findings"]
+        self.assertEqual(["trap_cycle"], [f["code"] for f in b1_findings])
+        self.assertEqual(1, b1_findings[0]["block_index"])
+
+        res_b2 = self.run_cli("--json", "--block-index", "2", "--control-flow", mixed)
+        self.assertEqual(0, res_b2.returncode, res_b2.stdout + res_b2.stderr)
+        self.assertEqual([], json.loads(res_b2.stdout)["findings"])
+
+        res_b0 = self.run_cli("--json", "--block-index", "0", "--control-flow", mixed)
+        self.assertEqual(1, res_b0.returncode)
+        b0_findings = json.loads(res_b0.stdout)["findings"]
+        self.assertEqual(["trap_cycle"], [f["code"] for f in b0_findings])
+        self.assertEqual(0, b0_findings[0]["block_index"])
+
+        exitable_cycle = self.write(
+            "exitable_cycle.md",
+            """
+```mermaid
+flowchart LR
+  Api --> Service --> Repo --> Api
+  Service --> Cache
+```
+""",
+        )
+        res_combo_exit = self.run_cli(
+            "--json", "--acyclic", "--control-flow", exitable_cycle
+        )
+        self.assertEqual(1, res_combo_exit.returncode)
+        self.assertEqual(
+            ["dependency_cycle"],
+            [f["code"] for f in json.loads(res_combo_exit.stdout)["findings"]],
+        )
+
+        trap_doc = self.write(
+            "trap_combo.md",
+            """
+```mermaid
+flowchart TD
+  Entry --> LoopA --> LoopB --> LoopA
+```
+""",
+        )
+        res_combo_trap = self.run_cli("--json", "--acyclic", "--control-flow", trap_doc)
+        self.assertEqual(1, res_combo_trap.returncode)
+        combo_codes = {f["code"] for f in json.loads(res_combo_trap.stdout)["findings"]}
+        self.assertEqual({"trap_cycle", "dependency_cycle"}, combo_codes)
 
     def test_statechart_clean_lifecycle_composite_aliases_and_notes(self) -> None:
         doc = self.write(
@@ -436,7 +574,7 @@ flowchart LR
         self.assertEqual(
             [
                 "skipped_diagram_type",
-                "skipped_diagram_type",
+                "checked",
                 "skipped_diagram_type",
                 "skipped_diagram_type",
                 "checked",
@@ -620,66 +758,6 @@ flowchart TD
         self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         self.assertIs(json.loads(res.stdout)["ok"], True)
 
-    def test_opaque_id_in_workflow_and_rfc_exemption(self) -> None:
-        bad = self.write(
-            "opaque.md",
-            """
-```mermaid
-flowchart TD
-  Start([Start]) --> D1{Meets ADR-002?}
-  D1 -->|ADR-002| S1[Apply DESIGN-005]
-  D1 -->|no| Fail[Stop]
-  S1 --> Done[Done]
-```
-
-```mermaid
-stateDiagram-v2
-  [*] --> Open
-  Open --> Closed : submit [ADR-003]
-  Closed --> [*]
-```
-""",
-        )
-        res_bad = self.run_cli("--json", bad)
-        self.assertEqual(1, res_bad.returncode)
-        codes = [f["code"] for f in json.loads(res_bad.stdout)["findings"]]
-        self.assertEqual(4, codes.count("opaque_id_in_workflow"))
-
-        res_flag = self.run_cli("--json", "--allow-traceability-ids", bad)
-        self.assertEqual(0, res_flag.returncode, res_flag.stdout)
-
-        marked = self.write(
-            "trace_marked.md",
-            """
-```mermaid
-flowchart TD
-  %% preflight:traceability-diagram
-  Start([Start]) --> D1{Meets ADR-002?}
-  D1 -->|yes| Done[Done]
-  D1 -->|no| Fail[Stop]
-```
-""",
-        )
-        self.assertEqual(0, self.run_cli("--json", marked).returncode)
-
-        good = self.write(
-            "clear.md",
-            """
-```mermaid
-flowchart TD
-  Start([Start]) --> D1{Ledger coverage complete?}
-  D1 -->|yes| S1["Canonicalize JSON (RFC-8785)"]
-  D1 -->|no| S2["Verify SHA-256 (ADR-004)"]
-  S1 --> S3["FxRateWorker (ADR-003)"]
-  S2 --> S4["Fetch daily FX rates (ADR-003)"]
-  S3 --> Done[Done]
-  S4 --> Done
-```
-""",
-        )
-        res_good = self.run_cli("--json", good)
-        self.assertEqual(0, res_good.returncode, res_good.stdout)
-
     def test_erd_and_class_diagram_structural_lints(self) -> None:
         bad = self.write(
             "bad_models.md",
@@ -718,7 +796,6 @@ classDiagram
         findings = json.loads(res_bad.stdout)["findings"]
         codes = [f["code"] for f in findings]
         self.assertEqual(1, codes.count("erd_many_to_many"), findings)
-        self.assertEqual(2, codes.count("entity_wrapper_name"), findings)
         self.assertEqual(2, codes.count("erd_unlabeled_relationship"), findings)
         self.assertEqual(2, codes.count("erd_type_conflict"), findings)
         self.assertEqual(2, codes.count("erd_duplicate_entity"), findings)
@@ -760,7 +837,6 @@ erDiagram
 
 ```mermaid
 erDiagram
-  %% preflight:allow-entity-name
   INVOICE ||--o{ INVOICE_LINE : contains
   CUSTOMER ||--o{ INVOICE_LINE : billed_in
   CONVERSION_ATTRIBUTION ||--o{ CUSTOM_LINK : references
@@ -778,6 +854,7 @@ erDiagram
 classDiagram
   class Document
   class CustomsDeclaration
+  class FieldMapping
   Document <|-- CustomsDeclaration
   CustomsDeclaration *-- Document
 ```
@@ -791,158 +868,104 @@ classDiagram
         norm_codes = [f["code"] for f in json.loads(res_norm.stdout)["findings"]]
         self.assertEqual(["erd_many_to_many"], norm_codes)
 
-    def test_placeholder_labels_in_mermaid_workflows_and_approved_terms(self) -> None:
-        bad = self.write(
-            "bad_placeholders.md",
+    def test_c4_context_birel_check_and_cross_domain_near_misses(self) -> None:
+        # Cross-domain near-miss 1: e-commerce checkout (unidirectional Rel + quoted "BiRel")
+        commerce = self.write(
+            "commerce.md",
             """
 ```mermaid
-flowchart TD
-  Start([Start]) --> A["Split into Bucket A and Bucket B"]
-  A -->|"Category 2"| Done["Publish Tier 1 output"]
-```
-
-```mermaid
-stateDiagram-v2
-  [*] --> Open
-  Open --> Closed : escalate Tier 2
-  Closed --> [*]
+C4Context
+  UpdateLayoutConfig($c4ShapeInRow="3")
+  Person(shopper, "Shopper")
+  System(checkout, "Checkout service", "Handles cart and BiRel-free payment routing")
+  System_Ext(psp, "Payment gateway")
+  Rel(shopper, checkout, "Submits order")
+  Rel_D(checkout, psp, "Authorises card payment")
 ```
 """,
         )
-        res_bad = self.run_cli("--json", bad)
+        # Cross-domain near-miss 2: hospital appointment scheduling (with multiline string + Rel_Neighbor)
+        clinic = self.write(
+            "clinic.md",
+            """
+```mermaid
+C4Context
+  Person(patient, "Patient")
+  System(booking, "Clinic scheduler", "Line 1
+BiRel(patient, booking, 'literal text inside multiline string')
+Line 3")
+  SystemDb_Ext(ehr, "Hospital EHR")
+  %% BiRel(patient, booking, "commented out")
+  Rel(patient, booking, "Requests appointment slot")
+  Rel_Neighbor(booking, ehr, "Reads clinic availability")
+```
+""",
+        )
+        # Failing C4Context with BiRel, BiRel_D, BiRel_Neighbor, and BiRelIndex
+        bad_c4 = self.write(
+            "bad_c4.md",
+            """
+```mermaid
+C4Context
+  Person(operator, "Operator")
+  System(core, "Core platform")
+  System_Ext(feed, "External feed")
+  BiRel(operator, core, "Syncs state")
+  BiRel_D(core, feed, "Exchanges messages")
+  BiRel_Neighbor(operator, feed, "Monitors directly")
+  BiRelIndex(1, core, feed, "Indexed link")
+```
+""",
+        )
+        res_multi_ok = self.run_cli("--json", commerce, clinic)
+        self.assertEqual(
+            0, res_multi_ok.returncode, res_multi_ok.stdout + res_multi_ok.stderr
+        )
+        ok_payload = json.loads(res_multi_ok.stdout)
+        self.assertIs(ok_payload["ok"], True)
+        self.assertEqual(2, len(ok_payload["files"]))
+        self.assertEqual(3, ok_payload["files"][0]["blocks"][0]["node_count"])
+        self.assertEqual(2, ok_payload["files"][0]["blocks"][0]["edge_count"])
+
+        res_bad = self.run_cli("--json", bad_c4)
         self.assertEqual(1, res_bad.returncode)
-        findings = json.loads(res_bad.stdout)["findings"]
-        codes = [f["code"] for f in findings]
-        self.assertEqual(5, codes.count("unapproved_placeholder_label"), findings)
-
-        approved = self.write(
-            "approved_placeholders.md",
-            """
-```mermaid
-flowchart TD
-  %% preflight:approved-terms Tier 1 capital, Category A; source=Basel-III
-  Start([Start]) --> A["Measure Tier 1 capital under Category A"]
-  A --> B["Write `bucket_a` column"]
-  B --> Done[Done]
-```
-""",
-        )
-        res_app = self.run_cli("--json", approved)
-        self.assertEqual(0, res_app.returncode, res_app.stdout)
-
-        glossary = self.write(
-            "glossary.md",
-            "# Glossary\n\nTier 1, Tier 2, Bucket A, Bucket B, Category 2.\n",
-        )
-        res_glos = self.run_cli("--json", "--glossary", str(glossary), bad)
-        self.assertEqual(0, res_glos.returncode, res_glos.stdout)
-
-        # Multi-word glossary must NOT approve bare Tier 1 receipts
-        multi_glos = self.write(
-            "multi_glossary.md",
-            "# Glossary\n\n- Tier 1 capital: core regulatory capital.\n",
-        )
-        bare_mermaid = self.write(
-            "bare_tier.md",
-            """
-```mermaid
-flowchart TD
-  Start([Start]) --> A["Route Tier 1 receipts"]
-  A --> Done["Publish Tier 1 capital"]
-```
-""",
-        )
-        res_bare = self.run_cli("--json", "--glossary", str(multi_glos), bare_mermaid)
-        self.assertEqual(1, res_bare.returncode)
-        bare_findings = json.loads(res_bare.stdout)["findings"]
-        self.assertEqual(1, len(bare_findings), bare_findings)
-        self.assertEqual("A", bare_findings[0]["witness"]["node"])
-
-        # Markdown-string labels, subgraph titles, state aliases/descriptions, and Tier 0
-        extended_bad = self.write(
-            "extended_placeholders.md",
-            """
-```mermaid
-flowchart TD
-  subgraph S1["Wave 1 Bucket B"]
-    Start([Start]) --> A["`Route to Bucket A and `bucket_a` for Tier 0`"]
-    A -->|"`Category 2`"| Done[Done]
-  end
-```
-
-```mermaid
-stateDiagram-v2
-  state "Tier 1 Review" as Review
-  Review : Waiting for Bucket A
-  [*] --> Review
-  Review --> [*]
-```
-""",
-        )
-        res_ext = self.run_cli("--json", extended_bad)
-        self.assertEqual(1, res_ext.returncode)
-        ext_findings = json.loads(res_ext.stdout)["findings"]
-        ext_placeholders = [f["witness"]["placeholder"] for f in ext_findings]
+        bad_payload = json.loads(res_bad.stdout)
+        self.assertIs(bad_payload["ok"], False)
         self.assertEqual(
             [
-                "Wave 1",
-                "Bucket B",
-                "Bucket A",
-                "Tier 0",
-                "Category 2",
-                "Tier 1",
-                "Bucket A",
+                "c4_bidirectional_rel",
+                "c4_bidirectional_rel",
+                "c4_bidirectional_rel",
+                "c4_bidirectional_rel",
             ],
-            ext_placeholders,
-            ext_findings,
+            [f["code"] for f in bad_payload["findings"]],
+        )
+        self.assertEqual(
+            ["BiRel", "BiRel_D", "BiRel_Neighbor", "BiRelIndex"],
+            [f["witness"]["macro"] for f in bad_payload["findings"]],
         )
 
-        # Pre-header approved-terms comment and prefix-qualified terms
-        pre_header = self.write(
-            "pre_header_approved.md",
-            """
-```mermaid
-%% preflight:approved-terms Common Equity Tier 1, Additional Tier 1; source=Basel-III
-flowchart TD
-  Start([Start]) --> A["Compute Common Equity Tier 1 and Additional Tier 1"]
-  A --> Done[Done]
-```
-""",
-        )
-        res_pre = self.run_cli("--json", pre_header)
-        self.assertEqual(0, res_pre.returncode, res_pre.stdout)
+        # Multi-file batching: mixed pass + fail text and JSON modes
+        res_mixed_txt = self.run_cli(commerce, bad_c4)
+        self.assertEqual(1, res_mixed_txt.returncode)
+        self.assertIn(f"PASS {commerce}", res_mixed_txt.stdout)
+        self.assertIn("c4_bidirectional_rel", res_mixed_txt.stdout)
 
-        # Repeated --glossary flags and error paths (missing, symlink, non-UTF8 -> exit 2)
-        glos_a = self.write("glos_a.md", "- Common Equity Tier 1: core capital.\n")
-        glos_b = self.write("glos_b.md", "- Additional Tier 1: hybrid capital.\n")
-        no_comment = self.write(
-            "no_comment_prefix.md",
-            """
-```mermaid
-flowchart TD
-  Start([Start]) --> A["Compute Common Equity Tier 1 and Additional Tier 1"]
-  A --> Done[Done]
-```
-""",
-        )
-        res_rep = self.run_cli(
-            "--json",
-            "--glossary",
-            str(glos_a),
-            "--glossary",
-            str(glos_b),
-            no_comment,
-        )
-        self.assertEqual(0, res_rep.returncode, res_rep.stdout)
+        res_mixed_json = self.run_cli("--json", commerce, bad_c4)
+        self.assertEqual(1, res_mixed_json.returncode)
+        mixed_payload = json.loads(res_mixed_json.stdout)
+        self.assertIs(mixed_payload["ok"], False)
+        self.assertIs(mixed_payload["files"][0]["ok"], True)
+        self.assertIs(mixed_payload["files"][1]["ok"], False)
 
-        missing_g = self.root / "missing_glossary.md"
-        symlink_g = self.root / "symlink_glossary.md"
-        symlink_g.symlink_to(glos_a)
-        bad_utf8_g = self.root / "bad_utf8_glossary.md"
-        bad_utf8_g.write_bytes(b"\xff\xfe\x00")
-        for bad_g in (missing_g, symlink_g, bad_utf8_g):
-            res_err = self.run_cli("--glossary", str(bad_g), pre_header)
-            self.assertEqual(2, res_err.returncode, f"{bad_g}: {res_err.stderr}")
+        # --block-index with multiple paths and duplicate stdin both exit 2
+        res_idx_multi = self.run_cli("--block-index", "0", commerce, clinic)
+        self.assertEqual(2, res_idx_multi.returncode)
+        self.assertIn("--block-index requires a single PATH", res_idx_multi.stderr)
+
+        res_dup_stdin = self.run_cli("-", "-", stdin_text="flowchart LR\nA-->B\n")
+        self.assertEqual(2, res_dup_stdin.returncode)
+        self.assertIn("stdin ('-') may only be passed once", res_dup_stdin.stderr)
 
 
 if __name__ == "__main__":

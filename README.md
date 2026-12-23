@@ -145,9 +145,10 @@ See the [architecture](skills/design-solution/references/architecture.md) and
 [design modelling](skills/design-solution/references/models.md) guidance.
 
 State models use Mermaid state-machine capabilities, including hierarchy or concurrent regions
-when useful; statecharts do not require an external statechart skill or TLA+/TLC. [shared/check_mermaid.py](shared/check_mermaid.py)
-(Python 3.11+ standard library only) checks Mermaid flowcharts, statecharts, ERDs, class diagrams,
-opaque/placeholder workflow labels, and `--acyclic`.
+when useful; statecharts do not require an external statechart skill. [shared/check_mermaid.py](shared/check_mermaid.py)
+(Python 3.11+ standard library only) checks flowcharts (opt-in `--control-flow` for `trap_cycle`
+and `unreachable_cycle`, and `--acyclic`), per-region statecharts, ERDs (`PK` or `FK` keyed or
+`--normalized-erd`), class diagrams, and `C4Context` bidirectional `BiRel*` relationships.
 When the optional CLI you install on `PATH` is available, namely [`elinvar`](https://github.com/rustborg/elinvar)
 (Alloy 6 relational and SQL schema model finder), either skill may run bounded relational or SQL schema
 checks per [relational model checks](shared/diagramming.md#relational-model-checks).
@@ -192,13 +193,15 @@ Use the shared [principles](shared/principles.md), [artifact conventions](shared
 [writing guidance](shared/writing.md) to understand the expected distinctions. Follow repository
 conventions where they already govern the work. You can also run
 [shared/check_artifact.py](shared/check_artifact.py) (Python 3.11+ and PyYAML) as an
-optional mechanical check for default Preflight front matter, ADR headings and body purity/atomicity,
-requirement IDs, one-off execution/migration headings, transient delivery
-IDs, unapproved placeholder labels, and opt-in typed decision tables,
-and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs, supersession
-symmetry and cycles, `design-amendment` targets and revisions, adjacent `.draft.md` pair checks,
-stale references, requirement coverage, cross-doc approved terms, and repository
-grounding. Mechanical validity never establishes semantic correctness.
+optional mechanical check for default Preflight front matter (including `open_questions` gating on
+`proposed` or `rejected` statuses, optional `premises` on non-amendment types, and optional
+`recommended_by` on `adr`), ADR eight-heading structure, requirement ID uniqueness, and opt-in
+typed decision-table domains, `hit_policy=unique` disjointness, and `hit_policy=first` row
+reachability on finite `bool` or `enum` inputs (with repeatable `--extra-key KEY` for custom
+keys), and `check_artifact.py --cross-check` (`--repo-root` optional) for cross-artifact IDs,
+supersession symmetry and cycles, `design-amendment` targets and revisions, `premises` checks
+(including `.draft.md` overlays), adjacent `.draft.md` pair checks, stale references, and
+acceptance coverage. Mechanical validity never establishes semantic correctness.
 
 ## Check consistency across representations
 

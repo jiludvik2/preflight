@@ -48,6 +48,10 @@ Give the agent enough context to investigate:
 
 If you can provide only a problem and a few examples, ask the agent to identify the missing
 information. It should inspect available sources before asking you for facts already recorded there.
+When the domain relies on unmapped external rules or unsettled core grain, it runs a short
+plain-English framing turn first and quarantines remaining unverified assumptions in front-matter
+`open_questions` while the draft stays `proposed` (see
+[domain acquisition guidance](references/domain-acquisition.md)).
 
 ## Define requirements for a change
 

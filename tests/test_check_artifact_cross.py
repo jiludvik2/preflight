@@ -980,6 +980,384 @@ class CheckArtifactCrossCheckTests(unittest.TestCase):
             {Path(f["path"]).resolve() for f in findings},
         )
 
+    def _run_cross_json(self, *paths: Path) -> tuple[int, list[dict[str, object]]]:
+        res = self.run_cli("--cross-check", "--json", *paths)
+        self.assertIn(res.returncode, (0, 1), res.stderr + res.stdout)
+        return res.returncode, json.loads(res.stdout)["cross_findings"]
+
+    def test_premises_unconfirmed_stale_cycles_amendments_and_draft_overlay(
+        self,
+    ) -> None:
+        # 1. Proposed->proposed + external unresolved ID passes; accepted->proposed fails.
+        b1 = self.root / "b1"
+        p_adr1 = self.write(
+            "b1/adr-001.md",
+            self._adr_doc("type: adr\nid: ADR-001\nstatus: proposed"),
+        )
+        p_adr2 = self.write(
+            "b1/adr-002.md",
+            self._adr_doc(
+                "type: adr\nid: ADR-002\nstatus: proposed\n"
+                'recommended_by: "agent"\npremises:\n  - ADR-001\n  - RFC-014'
+            ),
+        )
+        rc1, f1 = self._run_cross_json(b1)
+        self.assertEqual(0, rc1, f1)
+        self.assertEqual([], f1)
+
+        p_adr2.write_text(
+            self._adr_doc(
+                "type: adr\nid: ADR-002\nstatus: accepted\n"
+                'accepted_on: "2026-12-22"\nacceptance_ref: "PR #2"\n'
+                'recommended_by: "agent"\npremises:\n  - ADR-001'
+            ),
+            encoding="utf-8",
+        )
+        rc2, f2 = self._run_cross_json(p_adr1, p_adr2)
+        self.assertEqual(1, rc2)
+        self.assertEqual(1, len(f2), f2)
+        self.assertIn("unconfirmed premise 'ADR-001'", str(f2[0]["message"]))
+
+        # 2. Stale premise (ADR + domain-model path), body+frontmatter distinct messages,
+        #    duplicate refs deduped, and superseded source skipped.
+        b2 = self.root / "b2"
+        self.write(
+            "b2/adr-001.md",
+            self._adr_doc(
+                "type: adr\nid: ADR-001\nstatus: superseded\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"\n'
+                "supersession_reason: Replaced\npremises:\n  - ADR-001"
+            ),
+        )
+        self.write(
+            "b2/domain-old.md",
+            doc(
+                "type: domain-model\nstatus: superseded\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"\n'
+                "supersession_reason: Replaced"
+            ),
+        )
+        self.write(
+            "b2/design-001.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-22"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - ADR-001\n  - adr-001.md\n  - domain-old.md",
+                "\nSee ADR-001 in references.\n",
+            ),
+        )
+        res_b2 = self.run_cli("--cross-check", "--repo-root", b2, "--json", b2)
+        self.assertEqual(1, res_b2.returncode)
+        f_b2 = json.loads(res_b2.stdout)["cross_findings"]
+        msgs_b2 = [str(f["message"]) for f in f_b2]
+        self.assertEqual(
+            1, sum("stale premise 'ADR-001'" in m for m in msgs_b2), msgs_b2
+        )
+        self.assertEqual(
+            1,
+            sum("stale premise" in m and "domain-old.md" in m for m in msgs_b2),
+            msgs_b2,
+        )
+        self.assertEqual(
+            1,
+            sum(
+                "stale reference to superseded artifact 'ADR-001'" in m for m in msgs_b2
+            ),
+            msgs_b2,
+        )
+        self.assertFalse(any("self-premise" in m for m in msgs_b2), msgs_b2)
+
+        # 3. Self-premise (normal + draft) and design-amendment target (no cycle double-report).
+        repo, commit_sha, _ = self._init_git_repo()
+        b3 = repo / "b3"
+        self.write(
+            "repo/b3/adr-010.md",
+            self._adr_doc(
+                "type: adr\nid: ADR-010\nstatus: proposed\npremises:\n  - ADR-010"
+            ),
+        )
+        self.write(
+            "repo/b3/design-010.md",
+            doc(
+                "type: design\nid: DESIGN-010\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"'
+            ),
+        )
+        self.write(
+            "repo/b3/design-010.draft.md",
+            doc(
+                "type: design\nid: DESIGN-010\nstatus: proposed\n"
+                f"based_on_revision: 1\nbased_on_ref: {commit_sha}\n"
+                "premises:\n  - DESIGN-010"
+            ),
+        )
+        self.write(
+            "repo/b3/design-010-amendment-001.md",
+            doc(
+                "type: design-amendment\nid: DESIGN-010-AMENDMENT-001\n"
+                "design_id: DESIGN-010\nstatus: proposed\nbased_on_revision: 1\n"
+                f"based_on_ref: {commit_sha}\naffected_scopes:\n  - Scope"
+            ),
+        )
+        self.write(
+            "repo/b3/adr-011.md",
+            self._adr_doc(
+                "type: adr\nid: ADR-011\nstatus: accepted\n"
+                'accepted_on: "2026-12-22"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - b3/design-010-amendment-001.md"
+            ),
+        )
+        res_b3 = self.run_cli("--cross-check", "--repo-root", repo, "--json", b3)
+        self.assertEqual(1, res_b3.returncode)
+        msgs_b3 = [
+            str(f["message"]) for f in json.loads(res_b3.stdout)["cross_findings"]
+        ]
+        self.assertEqual(3, len(msgs_b3), msgs_b3)
+        self.assertEqual(2, sum("self-premise detected" in m for m in msgs_b3), msgs_b3)
+        self.assertEqual(1, sum("non-governing premise" in m for m in msgs_b3), msgs_b3)
+
+        # 4. Adjacent .draft.md resolution: accepted->baseline passes, explicit .draft.md fails.
+        b4 = repo / "b4"
+        self.write(
+            "repo/b4/design-001.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"'
+            ),
+        )
+        self.write(
+            "repo/b4/design-001.draft.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: proposed\n"
+                f"based_on_revision: 1\nbased_on_ref: {commit_sha}"
+            ),
+        )
+        d2_b4 = self.write(
+            "repo/b4/design-002.md",
+            doc(
+                "type: design\nid: DESIGN-002\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-02"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - DESIGN-001"
+            ),
+        )
+        res_b4_ok = self.run_cli("--cross-check", "--repo-root", repo, "--json", b4)
+        self.assertEqual(0, res_b4_ok.returncode, res_b4_ok.stdout + res_b4_ok.stderr)
+
+        d2_b4.write_text(
+            doc(
+                "type: design\nid: DESIGN-002\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-02"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - b4/design-001.draft.md"
+            ),
+            encoding="utf-8",
+        )
+        res_b4_bad = self.run_cli("--cross-check", "--repo-root", repo, "--json", b4)
+        self.assertEqual(1, res_b4_bad.returncode)
+        msgs_b4 = [
+            str(f["message"]) for f in json.loads(res_b4_bad.stdout)["cross_findings"]
+        ]
+        self.assertEqual(1, len(msgs_b4), msgs_b4)
+        self.assertIn("unconfirmed premise 'DESIGN-001'", msgs_b4[0])
+
+        # 5. Draft-overlay cycles: draft-introduced caught; unchanged & draft-removed reported once.
+        b5 = self.root / "b5"
+        self.write(
+            "b5/design-001.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"'
+            ),
+        )
+        self.write(
+            "b5/design-002.md",
+            doc(
+                "type: design\nid: DESIGN-002\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-02"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - DESIGN-001"
+            ),
+        )
+        self.write(
+            "b5/design-001.draft.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: proposed\n"
+                "based_on_revision: 1\nbased_on_ref: " + "a" * 40 + "\n"
+                "premises:\n  - DESIGN-002"
+            ),
+        )
+        rc5, f5 = self._run_cross_json(b5)
+        self.assertEqual(1, rc5)
+        self.assertEqual(
+            ["premise cycle detected: DESIGN-001 -> DESIGN-002 -> DESIGN-001"],
+            [str(f["message"]) for f in f5],
+        )
+
+        b6 = self.root / "b6"
+        self.write(
+            "b6/design-001.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"\n'
+                "premises:\n  - DESIGN-002"
+            ),
+        )
+        self.write(
+            "b6/design-002.md",
+            doc(
+                "type: design\nid: DESIGN-002\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-02"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - DESIGN-001"
+            ),
+        )
+        self.write(
+            "b6/design-003.md",
+            doc(
+                "type: design\nid: DESIGN-003\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-03"\nacceptance_ref: "PR #3"'
+            ),
+        )
+        self.write(
+            "b6/design-003.draft.md",
+            doc(
+                "type: design\nid: DESIGN-003\nstatus: proposed\n"
+                "based_on_revision: 1\nbased_on_ref: " + "a" * 40
+            ),
+        )
+        rc6, f6 = self._run_cross_json(b6)
+        self.assertEqual(1, rc6)
+        self.assertEqual(
+            ["premise cycle detected: DESIGN-001 -> DESIGN-002 -> DESIGN-001"],
+            [str(f["message"]) for f in f6],
+        )
+
+        # Draft removing a baseline cycle still reports the baseline cycle exactly once.
+        b7 = self.root / "b7"
+        self.write(
+            "b7/design-001.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"\n'
+                "premises:\n  - DESIGN-002"
+            ),
+        )
+        self.write(
+            "b7/design-002.md",
+            doc(
+                "type: design\nid: DESIGN-002\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-02"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - DESIGN-001"
+            ),
+        )
+        self.write(
+            "b7/design-001.draft.md",
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: proposed\n"
+                "based_on_revision: 1\nbased_on_ref: " + "a" * 40
+            ),
+        )
+        rc7, f7 = self._run_cross_json(b7)
+        self.assertEqual(1, rc7)
+        self.assertEqual(
+            ["premise cycle detected: DESIGN-001 -> DESIGN-002 -> DESIGN-001"],
+            [str(f["message"]) for f in f7],
+        )
+
+        # 6. NO_ID_TYPES (domain-model) adjacent .draft.md self-premise, draft-overlay cycle,
+        #    and unchanged-cycle label deduplication.
+        b8 = repo / "b8"
+        self.write(
+            "repo/b8/orders.md",
+            doc(
+                "type: domain-model\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"'
+            ),
+        )
+        self.write(
+            "repo/b8/orders.draft.md",
+            doc(
+                "type: domain-model\nstatus: proposed\n"
+                f"based_on_revision: 1\nbased_on_ref: {commit_sha}\n"
+                "premises:\n  - b8/orders.md"
+            ),
+        )
+        res_b8_self = self.run_cli("--cross-check", "--repo-root", repo, "--json", b8)
+        self.assertEqual(1, res_b8_self.returncode)
+        msgs_b8_self = [
+            str(f["message"]) for f in json.loads(res_b8_self.stdout)["cross_findings"]
+        ]
+        self.assertEqual(1, len(msgs_b8_self), msgs_b8_self)
+        self.assertIn("self-premise detected", msgs_b8_self[0])
+
+        b9 = repo / "b9"
+        orders_b9 = self.write(
+            "repo/b9/orders.md",
+            doc(
+                "type: domain-model\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"'
+            ),
+        )
+        self.write(
+            "repo/b9/orders.draft.md",
+            doc(
+                "type: domain-model\nstatus: proposed\n"
+                f"based_on_revision: 1\nbased_on_ref: {commit_sha}\n"
+                "premises:\n  - ADR-020"
+            ),
+        )
+        self.write(
+            "repo/b9/adr-020.md",
+            self._adr_doc(
+                "type: adr\nid: ADR-020\nstatus: accepted\n"
+                'accepted_on: "2026-12-02"\nacceptance_ref: "PR #2"\n'
+                "premises:\n  - b9/orders.md"
+            ),
+        )
+        res_b9 = self.run_cli("--cross-check", "--repo-root", repo, "--json", b9)
+        self.assertEqual(1, res_b9.returncode)
+        msgs_b9 = [
+            str(f["message"]) for f in json.loads(res_b9.stdout)["cross_findings"]
+        ]
+        self.assertEqual(1, len(msgs_b9), msgs_b9)
+        self.assertIn("premise cycle detected", msgs_b9[0])
+
+        # Unchanged baseline cycle involving domain-model + draft modifying premises emits once.
+        orders_b9.write_text(
+            doc(
+                "type: domain-model\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"\n'
+                "premises:\n  - ADR-020"
+            ),
+            encoding="utf-8",
+        )
+        res_b9_dup = self.run_cli("--cross-check", "--repo-root", repo, "--json", b9)
+        self.assertEqual(1, res_b9_dup.returncode)
+        msgs_b9_dup = [
+            str(f["message"]) for f in json.loads(res_b9_dup.stdout)["cross_findings"]
+        ]
+        self.assertEqual(1, len(msgs_b9_dup), msgs_b9_dup)
+        self.assertIn("premise cycle detected", msgs_b9_dup[0])
+
+        # 7. Invalid design-amendment carrying premises is skipped by cross-check premises rules.
+        b10 = repo / "b10"
+        self.write(
+            "repo/b10/design-030.md",
+            doc(
+                "type: design\nid: DESIGN-030\nstatus: accepted\nrevision: 1\n"
+                'accepted_on: "2026-12-01"\nacceptance_ref: "PR #1"'
+            ),
+        )
+        self.write(
+            "repo/b10/design-030-amendment-001.md",
+            doc(
+                "type: design-amendment\nid: DESIGN-030-AMENDMENT-001\n"
+                "design_id: DESIGN-030\nstatus: proposed\nbased_on_revision: 1\n"
+                f"based_on_ref: {commit_sha}\naffected_scopes:\n  - Scope\n"
+                "premises:\n  - DESIGN-030"
+            ),
+        )
+        res_b10 = self.run_cli("--cross-check", "--repo-root", repo, "--json", b10)
+        self.assertEqual(1, res_b10.returncode)
+        self.assertEqual([], json.loads(res_b10.stdout)["cross_findings"])
+
 
 if __name__ == "__main__":
     unittest.main()

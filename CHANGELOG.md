@@ -6,6 +6,24 @@ Preflight follows [Semantic Versioning](https://semver.org/) (`0.x.y` while pre-
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
+### Added
+- Unknown-domain acquisition and two-gate approval guidance in `skills/define-change/references/domain-acquisition.md` (provider-neutral primary-source research, contextualised Gate 1 chat framing, blind Step 1 separation, and durable Gate 2 quarantine via YAML front-matter `open_questions`).
+- Optional `premises` front-matter key across non-amendment types (with `--cross-check` checks against self-premises, `design-amendment` targets, premise cycles including `.draft.md` overlays, `proposed` premises on `accepted` documents, and `superseded` premises on active documents) and optional `recommended_by` provenance on `adr`.
+- Black-box change-invariance floor, single-owner amendment admission, anti-echo execution handoffs (`shared/execution-handoff.md`), symmetric Probe 6 single-concern cohesion with five split triggers, two-beat blind Step 1 plus transient 1:1 ownership partition matrix gate for catalogues of three or more designs, and conditional post-bundle whole-catalogue cross-seam review pass.
+- Closed-grammar `hit_policy=first` row reachability checks on finite `bool` or `enum` inputs (plus `enum(..., ANY)` wildcard precedence fix), repeatable `--extra-key KEY` allowlisting in `check_artifact.py`, multi-file `PATH` batching and `C4Context` `BiRel*` checks in `check_mermaid.py`, and opt-in `--control-flow` for flowchart `trap_cycle` and `unreachable_cycle` checks.
+- Sanitized regression exercises and `P1-5` through `P1-9` entries in `tests/test_enforcement_matrix.py`.
+
+### Changed
+- Relocated `## Technology authority` from `skills/design-solution/references/architecture.md` to `skills/design-solution/references/decisions.md`, keeping `ARCH-NNN` strictly structural without per-library technology tables or mirrored ADR lifecycle statuses, and directing any persistent technology-to-ADR index to the ADR index (`docs/decisions/README.md` or `adr/README.md`).
+- Refined modelling fidelity across both skills and `shared/diagramming.md`: seam-coverage competency queries, pre-check expected-case locking and `open_questions` quarantine for ambiguous rules, Stage 2 topology hygiene (cylinder store shapes, single declared arrow-direction convention outside Mermaid fences, nested process subgraphs, no central message-bus hub boxes), Dagre declaration ordering, store-paradigm fit and authoritative-state write invariants, discretionary case-work milestones, explicit `Cannot` and data-visibility scope, exact identifier parity across registries/schemas/data dictionaries, and problem-framed ADR skeleton headings.
+- Aligned `shared/writing.md` with the 40-word prose sentence ceiling across drafts and post-review fix edits, updated `SKILL.md` versions and `pyproject.toml`/`uv.lock` to `0.10.0`, and aligned `tests/test_package.py` private-leak tokens.
+
+### Removed
+- Brittle prose, heading, suffix, and lexical heuristics from `check_artifact.py` and `check_mermaid.py`, along with CLI flags `--glossary`, `--strict-historical`, and `--allow-traceability-ids`, inline pragma comments (`preflight:approved-terms`, `preflight:coupled-rules`, `preflight:allow-entity-name`, `preflight:traceability-diagram`), the `< 2 inputs or < 3 rows` typed decision-table floor, and retired tests `tests/test_durable_scope.py` and `tests/test_placeholder_labels.py`.
+- Default-on flowchart control-flow cycle checks (`trap_cycle` and `unreachable_cycle`) in `check_mermaid.py` (now opt-in via `--control-flow`).
+
 ## [0.9.0] - 2026-12-20
 
 ### Added

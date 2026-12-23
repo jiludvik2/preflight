@@ -1,6 +1,6 @@
 [project]
 name = "preflight-checks"
-version = "0.9.0"
+version = "0.10.0"
 requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6.0.3",
@@ -49,10 +49,8 @@ files = [
     "$MYPY_CONFIG_FILE_DIR/tests/test_check_artifact_cross.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_check_mermaid.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_deploy.py",
-    "$MYPY_CONFIG_FILE_DIR/tests/test_durable_scope.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_enforcement_matrix.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_package.py",
-    "$MYPY_CONFIG_FILE_DIR/tests/test_placeholder_labels.py",
     "$MYPY_CONFIG_FILE_DIR/tests/test_skill_install.py",
 ]
 

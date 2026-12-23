@@ -1,71 +1,10 @@
-"""Mermaid workflow label linting and ERD / classDiagram structural checks."""
+"""Structural checks for Mermaid erDiagram, classDiagram, and C4Context blocks."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
 
-from _preflight_io import (
-    INLINE_CODE_RE,
-    MERMAID_APPROVED_TERMS_RE,
-    PLACEHOLDER_LABEL_RE,
-    extract_terms_from_comments,
-    is_approved_at,
-    norm_term,
-    unwrap_mermaid_label,
-)
-
-_GOV_ID_RE = re.compile(
-    r"\b(?:(?:ADR|ARCH|DESIGN|REQUIREMENTS|API|ROADMAP)-\d{3,}(?:-D\d+)?|"
-    r"REQ-\d+-\d+|SPEC-\d+)\b"
-)
-_GENERIC_WORKFLOW_WORDS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "apply",
-        "check",
-        "comply",
-        "enforce",
-        "follow",
-        "for",
-        "in",
-        "is",
-        "meets",
-        "of",
-        "on",
-        "or",
-        "per",
-        "rule",
-        "rules",
-        "run",
-        "satisfy",
-        "see",
-        "the",
-        "to",
-        "use",
-        "uses",
-        "with",
-    }
-)
-_CAMEL_SPLIT_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+")
-_STATE_GUARD_RE = re.compile(r"\[([^\]]+)\]")
-_WRAPPER_SNAKE_SUFFIXES = (
-    "_LINK",
-    "_JOIN",
-    "_XREF",
-    "_JUNCTION",
-    "_ASSOC",
-    "_WRAPPER",
-    "_HELPER",
-    "_BRIDGE_TABLE",
-    "_LINK_TABLE",
-    "_MAPPING",
-)
-_WRAPPER_CAMEL_RE = re.compile(
-    r"[a-z](Link|Join|Xref|Junction|Assoc|Wrapper|Helper|BridgeTable|LinkTable|Mapping)$"
-)
 _ERD_ENTITY_START_RE = re.compile(
     r'^\s*([A-Za-z][A-Za-z0-9_-]*)(?:\s*\["[^"]*"\])?\s*\{\s*$'
 )
@@ -89,22 +28,17 @@ _CLASS_REL_RE = re.compile(
 _CLASS_INHERIT_OPS = frozenset(
     {"<|--", "--|>", "<|..", "..|>", "*--", "--*", "o--", "--o"}
 )
-_ALLOW_TRACEABILITY_RE = re.compile(r"%%\s*preflight:traceability-diagram\b")
-_ALLOW_ENTITY_NAME_RE = re.compile(r"%%\s*preflight:allow-entity-name\b")
-_SUBGRAPH_TITLE_RE = re.compile(
-    r"^subgraph\s+(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\s*\[\s*(?P<bracket>.*)\s*\]|(?P<bare>.+))$",
-    re.IGNORECASE,
+_C4_ELEMENT_RE = re.compile(
+    r"^\s*(?:Person|Person_Ext|System|System_Ext|SystemDb|SystemDb_Ext"
+    r"|SystemQueue|SystemQueue_Ext)\s*\("
 )
-_STATE_NOTE_OPEN_RE = re.compile(
-    r"^note\s+(?:(?:left|right)\s+of\b|(?:left|right)(?:\s|$))", re.IGNORECASE
+_C4_UNI_REL_RE = re.compile(
+    r"^\s*(?:Rel|Rel_Back|Rel_U|Rel_Up|Rel_D|Rel_Down|Rel_L|Rel_Left"
+    r"|Rel_R|Rel_Right|Rel_Neighbor|RelIndex)\s*\("
 )
-_STATE_ALIAS_LINE_RE = re.compile(
-    r'^state\s+(?P<lbl>"(?:\\.|[^"])*")\s+as\s+(?P<sid>[A-Za-z0-9_][A-Za-z0-9_.-]*)\s*\{?\s*$'
+_C4_BI_REL_RE = re.compile(
+    r"^\s*(BiRel(?:_(?:U|Up|D|Down|L|Left|R|Right|Back|Neighbor)|Index)?)\s*\("
 )
-_STATE_DESC_LINE_RE = re.compile(
-    r"^(?P<sid>[A-Za-z0-9_][A-Za-z0-9_.-]*)\s*:\s*(?P<desc>.+)$"
-)
-_STATE_DESC_SKIP_IDS = frozenset({"acctitle", "accdescr", "note"})
 
 
 def _mk_finding(
@@ -127,272 +61,6 @@ def _strip_comment(line: str) -> str:
         elif not in_q and line.startswith("%%", idx):
             return line[:idx]
     return line
-
-
-def _has_marker(
-    body_lines: Sequence[tuple[int, str]], pattern: re.Pattern[str]
-) -> bool:
-    return any(pattern.search(raw) for _, raw in body_lines)
-
-
-def _is_shorthand_box_label(label: str) -> bool:
-    without_ids = _GOV_ID_RE.sub(" ", label)
-    words = [
-        w.lower()
-        for w in _CAMEL_SPLIT_RE.findall(without_ids)
-        if w.lower() not in _GENERIC_WORKFLOW_WORDS
-    ]
-    return len(words) < 3
-
-
-def lint_flowchart_opaque_ids(
-    b_idx: int,
-    body_lines: Sequence[tuple[int, str]],
-    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
-    edges: Sequence[tuple[str, str, str, str, int]],
-    *,
-    allow_traceability_ids: bool = False,
-) -> list[dict[str, object]]:
-    """Flag opaque governance IDs in flowchart diamonds, guards, and shorthand boxes."""
-    if allow_traceability_ids or _has_marker(body_lines, _ALLOW_TRACEABILITY_RE):
-        return []
-    findings: list[dict[str, object]] = []
-    diamond_ids = {nid for nid, (_, d_ln, _) in nodes.items() if d_ln is not None}
-    for nid, (first_ln, d_ln, labels) in nodes.items():
-        for lbl in labels:
-            if not (m := _GOV_ID_RE.search(lbl)):
-                continue
-            if d_ln is not None or _is_shorthand_box_label(lbl):
-                kind = "decision diamond" if d_ln is not None else "workflow node"
-                findings.append(
-                    _mk_finding(
-                        b_idx,
-                        d_ln if d_ln is not None else first_ln,
-                        "opaque_id_in_workflow",
-                        f"{kind} '{nid}' uses opaque governance ID '{m.group(0)}'; "
-                        "state the concrete condition or action in plain language and "
-                        "move traceability IDs to prose or a traceability matrix",
-                        {"node": nid, "id": m.group(0), "label": lbl},
-                    )
-                )
-                break
-    for src, dst, lbl, _, ln in edges:
-        if src in diamond_ids and (m := _GOV_ID_RE.search(lbl)):
-            findings.append(
-                _mk_finding(
-                    b_idx,
-                    ln,
-                    "opaque_id_in_workflow",
-                    f"decision edge '{src} -> {dst}' uses opaque governance ID "
-                    f"'{m.group(0)}'; state the concrete outcome in plain language",
-                    {"source": src, "target": dst, "id": m.group(0), "label": lbl},
-                )
-            )
-    return findings
-
-
-def _collect_mermaid_approved_terms(
-    body_lines: Sequence[tuple[int, str]],
-) -> set[str]:
-    return extract_terms_from_comments(
-        [raw for _, raw in body_lines], MERMAID_APPROVED_TERMS_RE
-    )
-
-
-def _placeholder_findings_for_label(
-    b_idx: int,
-    ln: int | None,
-    label: str,
-    context: dict[str, object],
-    approved: frozenset[str],
-) -> list[dict[str, object]]:
-    cleaned = re.sub(r"[ \t]+", " ", INLINE_CODE_RE.sub(" CODE ", label))
-    cleaned_lower = cleaned.lower()
-    findings: list[dict[str, object]] = []
-    seen: set[str] = set()
-    for match in PLACEHOLDER_LABEL_RE.finditer(cleaned):
-        label_norm = norm_term(match.group(0))
-        if label_norm in seen or is_approved_at(
-            cleaned_lower, match.start(), label_norm, approved
-        ):
-            continue
-        seen.add(label_norm)
-        findings.append(
-            _mk_finding(
-                b_idx,
-                ln,
-                "unapproved_placeholder_label",
-                f"workflow label uses unapproved placeholder {match.group(0)!r}; "
-                "use the concrete domain name or cite a governing source via "
-                "--glossary or '%% preflight:approved-terms ...; source=...'",
-                {**context, "placeholder": match.group(0), "label": label},
-            )
-        )
-    return findings
-
-
-def _extract_subgraph_titles(
-    body_lines: Sequence[tuple[int, str]],
-) -> list[tuple[int, str]]:
-    titles: list[tuple[int, str]] = []
-    for ln, raw in body_lines:
-        cleaned = _strip_comment(raw).strip()
-        if not cleaned:
-            continue
-        if sm := _SUBGRAPH_TITLE_RE.match(cleaned):
-            raw_title = (
-                sm.group("bracket")
-                if sm.group("bracket") is not None
-                else sm.group("bare")
-            )
-            if title := unwrap_mermaid_label(raw_title or ""):
-                titles.append((ln, title))
-    return titles
-
-
-def lint_flowchart_placeholders(
-    b_idx: int,
-    body_lines: Sequence[tuple[int, str]],
-    nodes: dict[str, tuple[int, int | None, tuple[str, ...]]],
-    edges: Sequence[tuple[str, str, str, str, int]],
-    *,
-    approved_terms: frozenset[str] = frozenset(),
-) -> list[dict[str, object]]:
-    """Flag unapproved placeholder labels inside flowchart nodes, edges, and subgraphs."""
-    merged = approved_terms | _collect_mermaid_approved_terms(body_lines)
-    findings: list[dict[str, object]] = []
-    for ln, title in _extract_subgraph_titles(body_lines):
-        findings.extend(
-            _placeholder_findings_for_label(
-                b_idx, ln, title, {"subgraph": title}, merged
-            )
-        )
-    for nid, (first_ln, d_ln, labels) in nodes.items():
-        ln = d_ln if d_ln is not None else first_ln
-        for lbl in labels:
-            findings.extend(
-                _placeholder_findings_for_label(b_idx, ln, lbl, {"node": nid}, merged)
-            )
-    for src, dst, lbl, _, ln in edges:
-        if lbl:
-            findings.extend(
-                _placeholder_findings_for_label(
-                    b_idx, ln, lbl, {"source": src, "target": dst}, merged
-                )
-            )
-    return findings
-
-
-def _extract_state_labels(
-    body_lines: Sequence[tuple[int, str]],
-) -> list[tuple[int, str, str]]:
-    labels: list[tuple[int, str, str]] = []
-    in_note = False
-    for ln, raw in body_lines:
-        line = _strip_comment(raw).strip()
-        if not line:
-            continue
-        if in_note:
-            in_note = line.lower() != "end note"
-            continue
-        if _STATE_NOTE_OPEN_RE.match(line):
-            in_note = ":" not in line
-            continue
-        if am := _STATE_ALIAS_LINE_RE.match(line):
-            labels.append((ln, am.group("sid"), unwrap_mermaid_label(am.group("lbl"))))
-        elif "-->" not in line and (dm := _STATE_DESC_LINE_RE.match(line)):
-            sid = dm.group("sid")
-            if sid.lower() not in _STATE_DESC_SKIP_IDS:
-                labels.append((ln, sid, unwrap_mermaid_label(dm.group("desc"))))
-    return labels
-
-
-def lint_statechart_placeholders(
-    b_idx: int,
-    body_lines: Sequence[tuple[int, str]],
-    transitions: Sequence[tuple[str, str, str, int]],
-    *,
-    approved_terms: frozenset[str] = frozenset(),
-) -> list[dict[str, object]]:
-    """Flag unapproved placeholder labels inside stateDiagram transitions, aliases, and descriptions."""
-    merged = approved_terms | _collect_mermaid_approved_terms(body_lines)
-    findings: list[dict[str, object]] = []
-    for ln, sid, lbl in _extract_state_labels(body_lines):
-        if lbl:
-            findings.extend(
-                _placeholder_findings_for_label(b_idx, ln, lbl, {"state": sid}, merged)
-            )
-    for src, dst, lbl, ln in transitions:
-        if lbl:
-            findings.extend(
-                _placeholder_findings_for_label(
-                    b_idx, ln, lbl, {"source": src, "target": dst}, merged
-                )
-            )
-    return findings
-
-
-def lint_statechart_opaque_ids(
-    b_idx: int,
-    body_lines: Sequence[tuple[int, str]],
-    transitions: Sequence[tuple[str, str, str, int]],
-    *,
-    allow_traceability_ids: bool = False,
-) -> list[dict[str, object]]:
-    """Flag opaque governance IDs inside stateDiagram-v2 transition guards."""
-    if allow_traceability_ids or _has_marker(body_lines, _ALLOW_TRACEABILITY_RE):
-        return []
-    findings: list[dict[str, object]] = []
-    for src, dst, lbl, ln in transitions:
-        for g_m in _STATE_GUARD_RE.finditer(lbl):
-            if m := _GOV_ID_RE.search(g_m.group(1)):
-                findings.append(
-                    _mk_finding(
-                        b_idx,
-                        ln,
-                        "opaque_id_in_workflow",
-                        f"statechart guard on '{src} -> {dst}' uses opaque governance "
-                        f"ID '{m.group(0)}'; state the concrete guard condition",
-                        {"source": src, "target": dst, "id": m.group(0), "label": lbl},
-                    )
-                )
-                break
-    return findings
-
-
-def _wrapper_suffix(name: str) -> str | None:
-    upper = name.upper()
-    for suf in _WRAPPER_SNAKE_SUFFIXES:
-        if upper.endswith(suf) and len(upper) > len(suf):
-            return suf
-    if m := _WRAPPER_CAMEL_RE.search(name):
-        return m.group(1)
-    return None
-
-
-def _check_entity_names(
-    b_idx: int,
-    entities: dict[str, int],
-    *,
-    allow_names: bool,
-) -> list[dict[str, object]]:
-    if allow_names:
-        return []
-    findings: list[dict[str, object]] = []
-    for name, ln in entities.items():
-        if (suf := _wrapper_suffix(name)) is not None:
-            findings.append(
-                _mk_finding(
-                    b_idx,
-                    ln,
-                    "entity_wrapper_name",
-                    f"entity '{name}' uses implementation-wrapper suffix '{suf}'; "
-                    "rename to a real-world concept at its native grain, or for an "
-                    "associative entity name the two domain nouns it connects",
-                    {"entity": name, "suffix": suf},
-                )
-            )
-    return findings
 
 
 def _is_many_token(tok: str) -> bool:
@@ -492,8 +160,6 @@ def lint_erd_block(
 ) -> tuple[int, int, list[dict[str, object]]]:
     """Parse and lint one Mermaid erDiagram block."""
     entities, rels, has_typed_attrs, findings = _parse_erd_lines(b_idx, body_lines)
-    allow_names = _has_marker(body_lines, _ALLOW_ENTITY_NAME_RE)
-    findings.extend(_check_entity_names(b_idx, entities, allow_names=allow_names))
     check_m2m = normalized_erd or has_typed_attrs
     for left, lcard, rcard, right, lbl, ln in rels:
         if not lbl:
@@ -614,8 +280,6 @@ def lint_class_diagram_block(
 ) -> tuple[int, int, list[dict[str, object]]]:
     """Parse and lint one Mermaid classDiagram block."""
     classes, rels, findings = _parse_class_lines(b_idx, body_lines)
-    allow_names = _has_marker(body_lines, _ALLOW_ENTITY_NAME_RE)
-    findings.extend(_check_entity_names(b_idx, classes, allow_names=allow_names))
     for left, op, right, lbl, ln in rels:
         if op not in _CLASS_INHERIT_OPS and not lbl:
             findings.append(
@@ -628,3 +292,54 @@ def lint_class_diagram_block(
                 )
             )
     return len(classes), len(rels), findings
+
+
+def _strip_c4_comment_and_track_quotes(
+    line: str, *, in_quote: bool
+) -> tuple[str, bool]:
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_quote and ch == "\\":
+            escaped = True
+        elif ch == '"':
+            in_quote = not in_quote
+        elif not in_quote and line.startswith("%%", idx):
+            return line[:idx], in_quote
+    return line, in_quote
+
+
+def lint_c4_context_block(
+    b_idx: int,
+    body_lines: Sequence[tuple[int, str]],
+) -> tuple[int, int, list[dict[str, object]]]:
+    """Parse and lint one Mermaid C4Context block."""
+    node_count = 0
+    edge_count = 0
+    in_quote = False
+    findings: list[dict[str, object]] = []
+    for ln, raw in body_lines:
+        started_in_quote = in_quote
+        cleaned, in_quote = _strip_c4_comment_and_track_quotes(raw, in_quote=in_quote)
+        if started_in_quote or not (s := cleaned.strip()):
+            continue
+        if _C4_ELEMENT_RE.match(s):
+            node_count += 1
+        elif _C4_UNI_REL_RE.match(s):
+            edge_count += 1
+        elif bm := _C4_BI_REL_RE.match(s):
+            edge_count += 1
+            macro = bm.group(1)
+            findings.append(
+                _mk_finding(
+                    b_idx,
+                    ln,
+                    "c4_bidirectional_rel",
+                    f"bidirectional C4 relationship {macro}(...) is forbidden; "
+                    "use explicit unidirectional Rel(...) arrows",
+                    {"macro": macro},
+                )
+            )
+    return node_count, edge_count, findings

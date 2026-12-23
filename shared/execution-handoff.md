@@ -6,7 +6,7 @@ This guide connects Preflight (`define-change` and `design-solution`) to your ch
 
 The controlling session owns implementation planning, progress, scheduling, parallel work, verification, repair, and delivery. Use `define-change` when intended behaviour or domain meaning is unsettled on a bounded product change. Use `design-solution` when architectural or technical contracts need work after baseline feasibility is proven.
 
-Never gate throwaway prototypes on durable contracts. Never invoke both skills automatically. Do not return to document workflows for routine coding, one-off migrations, workspace reorganisations, or caller rewiring already covered by accepted contracts. Preflight supplies descriptions, governing content, and scoped gaps. It never supplies a second plan or controller.
+Never gate throwaway prototypes on durable contracts. Never invoke both skills automatically. Do not return to document workflows for routine coding, one-off migrations, workspace reorganisations, or caller rewiring already covered by accepted contracts. Execution plans and coding slices must never schedule companion design amendments alongside implementation code. Preflight supplies descriptions, governing content, and scoped gaps. It never supplies a second plan or controller.
 
 Dispatch independent reviewers using an explicit user-requested model if given, or the host's default session model. Plan delegation within actual host capacity. Prioritise required fresh-context reviewers over optional fan-out, and avoid disposable probe agents. If spawning fails, preserve completed work, keep dependent review gates closed, and continue independent work without retrying blindly.
 
@@ -37,7 +37,7 @@ For investigations, also carry the decision question, measure definitions, and a
 - Before you close findings, apply the [upstream request and return check](principles.md#upstream-changes-and-return-checks). Specialist completion alone does not establish implementation readiness.
 - Reconcile overlapping or conflicting findings against governing sources. Reuse valid checks for unchanged inputs. Apply [independent challenge](independent-review.md) on Draft and substantive Revise.
 - Link material contract obligations (required behaviour, discriminating example, expected proof) in the existing execution brief instead of copying them into a second register or weakening them into generic test items.
-- Before you call implementation complete, check results against accepted requirements, domain meanings, design and ADR commitments, and approved dependencies. Route unresolved meaning changes through the upstream return check instead of silently renaming concepts or amending specs to match code.
+- Before you call implementation complete, check results against accepted requirements, domain meanings, design and ADR commitments, and approved dependencies. Encapsulated code choices that satisfy an accepted contract never trigger post-hoc design revisions or amendments. When assessing remaining design work, verify unowned or contradicted contract necessity against accepted designs instead of echoing plan boilerplate. Route unresolved meaning changes through the upstream return check instead of silently renaming concepts or amending specs to match code.
 
 ## Continuing work already started
 
