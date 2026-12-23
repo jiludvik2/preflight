@@ -47,7 +47,7 @@ ID_PATTERNS: dict[str, re.Pattern[str]] = {
 NO_ID_TYPES = frozenset({"domain-model", "domain-workflow"})
 DESIGN_ID_PATTERN = re.compile(r"^DESIGN-\d{3,}$")
 ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-PLACEHOLDER_PATTERN = re.compile(r"<[^<>\n]+>")
+PLACEHOLDER_PATTERN = re.compile(r"<[A-Za-z0-9_](?:[^<>\n]*[A-Za-z0-9_?.])?>")
 _STRICT_INT_RE = re.compile(r"^(?:0|-?[1-9]\d*)$")
 KNOWN_KEYS = frozenset(
     {
@@ -66,6 +66,9 @@ KNOWN_KEYS = frozenset(
         "supersedes",
         "superseded_by",
         "supersession_reason",
+        "open_questions",
+        "premises",
+        "recommended_by",
     }
 )
 REQUIRED_ADR_HEADINGS = (
@@ -130,6 +133,7 @@ class CrossArtifactDoc:
     revision: int | None = None
     based_on_revision: int | None = None
     incorporated_revision: int | None = None
+    premises: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -230,7 +234,7 @@ def _record_entry(
                 Finding(
                     path,
                     _node_line(v_node),
-                    f"frontmatter list key {key!r} contains non-scalar item (unsupported YAML syntax)",
+                    f"frontmatter list key {key!r} contains non-scalar item (unsupported YAML syntax; quote strings containing ': ')",
                 )
             )
             return

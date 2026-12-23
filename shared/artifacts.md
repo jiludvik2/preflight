@@ -65,13 +65,13 @@ All types except amendments use `proposed`, `accepted`, or `superseded`. Amendme
 
 | Situation | Required fields beyond type and identity | Fields to omit |
 | --- | --- | --- |
-| Initial proposal (not an amendment) | `status: proposed` | `revision`, acceptance fields, baseline fields. |
-| Proposed substantive revision | `status: proposed`, `based_on_revision`, `based_on_ref` | `revision`, `accepted_on`, `acceptance_ref`. |
-| Accepted revisioned document | `status: accepted`, `revision`, `accepted_on`, `acceptance_ref` | Baseline fields. |
-| Accepted ADR | `status: accepted`, `accepted_on`, `acceptance_ref` | `revision`, baseline fields. |
-| Superseded document or ADR | `status: superseded`, plus accepted fields and either `superseded_by` or `supersession_reason` | Baseline fields (ADRs still have no `revision`). |
-| Proposed or rejected amendment | Its `status`, `based_on_revision`, `based_on_ref` | `revision`, acceptance fields, `incorporated_revision`. |
-| Incorporated amendment | `status: incorporated`, baseline fields, `incorporated_revision`, `accepted_on`, `acceptance_ref` | `revision`. |
+| Initial proposal (not an amendment) | `status: proposed` (optional `open_questions`, `premises`; `recommended_by` on `adr`) | `revision`, acceptance fields, baseline fields. |
+| Proposed substantive revision | `status: proposed`, `based_on_revision`, `based_on_ref` (optional `open_questions`, `premises`) | `revision`, `accepted_on`, `acceptance_ref`. |
+| Accepted revisioned document | `status: accepted`, `revision`, `accepted_on`, `acceptance_ref` (optional `premises`) | Baseline fields, `open_questions`. |
+| Accepted ADR | `status: accepted`, `accepted_on`, `acceptance_ref` (optional `premises`, `recommended_by`) | `revision`, baseline fields, `open_questions`. |
+| Superseded document or ADR | `status: superseded`, plus accepted fields and either `superseded_by` or `supersession_reason` (optional `premises`; `recommended_by` on `adr`) | Baseline fields, `open_questions` (ADRs still have no `revision`). |
+| Proposed or rejected amendment | Its `status`, `based_on_revision`, `based_on_ref` (optional `open_questions`) | `revision`, acceptance fields, `incorporated_revision`. |
+| Incorporated amendment | `status: incorporated`, baseline fields, `incorporated_revision`, `accepted_on`, `acceptance_ref` | `revision`, `open_questions`. |
 
 Follow these field formats and rules.
 
@@ -79,21 +79,33 @@ Follow these field formats and rules.
 - `accepted_on` is a quoted ISO date (`"YYYY-MM-DD"`).
 - `acceptance_ref` is a nonempty string locating human approval or scoped delegation for the exact content.
 - `based_on_ref` is an immutable resolvable reference to the exact accepted baseline (such as a full Git commit SHA, never a moving branch name).
-- `supersedes` and `superseded_by` name an ID, repository-relative path, or nonempty list. Use `supersession_reason` when no replacement exists. A replacement ADR requires `supersedes`. Omit `supersedes` for unrelated new decisions.
+- `supersedes` and `superseded_by` name an ID, repository-relative path, or nonempty list. Use `supersession_reason` when no replacement exists (for superseding ADRs, explain why the prior choice was overturned in the replacing ADR's `## Context`, because `supersession_reason` is valid only on `status: superseded` documents). A replacement ADR requires `supersedes`. Omit `supersedes` for unrelated new decisions.
+- `open_questions` is an optional nonempty list of quoted strings on proposed documents and proposed or rejected amendments. Name each unverified assumption or deferred choice, the affected obligation, and the consequence if wrong. Quote items containing colons or special YAML punctuation.
+- `premises` is an optional nonempty YAML list of governing document IDs or repository-relative paths allowed on all non-amendment types across `proposed`, `accepted`, and `superseded` statuses (forbidden on `design-amendment`, and `DESIGN-NNN-AMENDMENT-NNN` entries are rejected). Keep `premises` acyclic (keep mutual co-design links in prose references, and keep plain-English environmental constraints in `## Context` or `## References`).
+- `recommended_by` is an optional nonempty scalar string allowed on `adr` across `proposed`, `accepted`, and `superseded` statuses (forbidden on other types; quote values containing `: `). It records who nominated or recommended the chosen option (for example `"human"`, `"agent:model"`, or `"unknown"` in historical recovery) and never grants acceptance authority (`acceptance_ref` does). Omit it when unknown.
 - Omit inapplicable fields instead of writing nulls or placeholders. Check header fields against both tables and real acceptance evidence before you finish Draft or Revise.
 
 Run [check_artifact.py](check_artifact.py) to check single documents and bundles.
 
-- **Single-document checks.** Validates front matter, ADR headings, ADR body purity and atomicity (`--strict-historical` checks accepted documents too), and requirement IDs. Also validates one-off migration or execution-plan headings, transient delivery IDs (`PLAN-*`, `PR #N`, `Sprint N`, dotted `Unit` or `Slice` IDs), unapproved placeholder labels, and typed decision tables (`<!-- decision-table: hit_policy=unique|first|collect; inputs=...; outputs=... -->`).
-- **Governed term exemptions.** Pass `--glossary <file>` or add `<!-- preflight:approved-terms ...; source=... -->` to allow governed terms.
-- **Extra keys and untyped Markdown.** Pass `--allow-extra-keys` for extra front-matter fields or `--allow-untyped-markdown` for plain Markdown.
-- **Bundle checks.** Run `--cross-check` (with optional `--repo-root <dir>`) to check duplicate IDs, supersession symmetry and cycles, `design-amendment` targets and revisions, stale links, acceptance coverage, and cross-document approved terms.
+- **Single-document checks.** Validates front matter (including `open_questions` status gating), ADR eight-heading structure, requirement ID uniqueness, and opt-in typed decision tables (`<!-- decision-table: hit_policy=unique|first|collect; inputs=...; outputs=... -->`). Decision-table checks verify header match, declared `bool` or `enum` domains, `hit_policy=unique` disjointness, and `hit_policy=first` row reachability on finite `bool` or `enum` inputs.
+- **Extra keys and untyped Markdown.** Pass `--extra-key KEY` (repeatable) to allow named repository-specific front-matter keys while keeping unknown-key typo checks active on other keys, `--allow-extra-keys` to allow any unknown front-matter key, or `--allow-untyped-markdown` for plain Markdown.
+- **Bundle checks.** Run `--cross-check` (with optional `--repo-root <dir>`) to check duplicate IDs, supersession symmetry and cycles, `design-amendment` targets and revisions, `premises` (no self-premise, no premise cycles including adjacent `.draft.md` overlays, no `design-amendment` targets, no `proposed` premise on an `accepted` document, and no `superseded` premise on an active document), stale references, and acceptance coverage.
 
 Mechanical checks never prove semantic validity.
 
 ### Examples
 
 Replace angle-bracket placeholders with resolvable evidence before use. Replacement ADRs add `supersedes: ADR-NNN` and omit `revision`.
+
+```yaml
+---
+type: requirements
+id: REQUIREMENTS-001
+status: proposed
+open_questions:
+  - "REQ-001-001: confirm threshold effective date before acceptance; wrong date invalidates duty trigger."
+---
+```
 
 ```yaml
 ---
@@ -152,7 +164,7 @@ Follow repository statuses, or use `proposed`, `accepted`, and `superseded` (wit
 
 ### Record acceptance and editorial corrections
 
-Follow [acceptance authority](principles.md#meaning-and-authority). Initial acceptance records `revision: 1`, `accepted_on`, and `acceptance_ref`. Applying existing approval for the exact content needs no second prompt. Meaning-preserving editorial corrections need no renewed approval and preserve lifecycle metadata.
+Follow [acceptance authority](principles.md#meaning-and-authority). Initial acceptance records `revision: 1`, `accepted_on`, and `acceptance_ref`. Applying existing approval for the exact content needs no second prompt. Meaning-preserving editorial corrections need no renewed approval and preserve lifecycle metadata. Before you transition a draft from `proposed` to `accepted`, confirm every declared upstream decision premise in `premises` is already `accepted` (if accepting conditionally under a provisional-policy `acceptance_ref`, remove unconfirmed `proposed` upstream docs from `premises` and state the provisional assumption directly), and clear front-matter `open_questions`. If clearing it changes, narrows, or removes any normative clause, model, or acceptance criterion, run Playbook 1 review on the `proposed` draft first. Only when normative content stays unchanged (verified facts confirm the drafted rule, or `acceptance_ref` records explicit provisional-policy acceptance) may the lifecycle fast path remove `open_questions` and accept directly.
 
 ### Prepare a substantive revision
 
@@ -167,17 +179,17 @@ If you cannot create a review branch or an adjacent `<stem>.draft.md` file, for 
 ### Accept a revision
 
 1. Confirm that the baseline is current and that the exact change is authorised. Rebase and recheck stale proposals.
-2. Apply accepted content and metadata together. Replace baseline fields and advance `revision` once.
+2. Apply accepted content and metadata together. Replace baseline fields, omit `open_questions`, and advance `revision` once.
 3. Remove the matching temporary draft after full incorporation unless retention was requested.
 
 For partial acceptance, keep unaccepted changes as a proposal on the updated baseline. On retry, finish the same transition without advancing `revision` again.
 
 ### Record supersession and check references
 
-Supersession names `superseded_by` or explains `supersession_reason` while preserving original acceptance fields. Acceptance covers only the identified content, not linked documents. Recheck affected references within edit scope. A changed upstream revision requires an impact assessment, not automatic edits to every citing document.
+Supersession names `superseded_by` or explains `supersession_reason` while preserving original acceptance fields. Acceptance covers only the identified content, not linked documents. Recheck affected references within edit scope. A changed upstream revision requires an impact assessment, not automatic edits to every citing document. When a superseded document appears in a downstream ADR's `premises`, assess the impact: supersede the downstream ADR if its commitment changes, or update the premise citation only if repository policy treats citation repointing as meaning-preserving (otherwise supersede).
 
 ## Artifact-specific exceptions
 
 - **ADRs.** Accepted ADRs are immutable and never carry `revision`. Substantive changes require a new proposed ADR with a new ID and `supersedes: ADR-NNN`. Accept the replacement and mark the old ADR `superseded` together. Retain the old file as history. Close abandoned ADR proposals through the repository's review workflow instead of adding a `rejected` status.
-- **Retained design amendments.** Prefer revising an existing `DESIGN-NNN` in place (or in an adjacent `.draft.md` removed on acceptance) unless repository conventions already govern separate amendment files (for example `design-004-z001-amendment-retry-limit.md`, ID `DESIGN-004-AMENDMENT-001`). Every amendment must pass the same distinct-permanent-contract admission test as a new design. Never create sibling amendments for one-off migration steps or caller rewiring already governed by another design. Review the combined post-incorporation result. On acceptance, fold only the accepted normative change into the design body, advance the design's `revision` once, and mark the amendment `incorporated` in the same change. Verify semantic incorporation. Retained amendments are history, never governing overlays.
+- **Retained design amendments.** Prefer revising an existing `DESIGN-NNN` in place (or in an adjacent `.draft.md` removed on acceptance) unless repository conventions already govern separate amendment files (for example `design-004-z001-amendment-retry-limit.md`, ID `DESIGN-004-AMENDMENT-001`). Every amendment must pass the same unowned or contradicted durable-contract admission test as a new design. Never author companion or mirror amendments for encapsulated component internals, one-off migration steps, caller rewiring, or contracts already governed by an accepted design. When a newer design refines an older general design without contradiction, cite the older design's accepted revision without editing it. When a newer design replaces an older design or transferred sub-scope, supersede the older design or narrow that sub-scope once at design time. Resolve genuine contradictions directly in the owning design or block dependent implementation explicitly instead of promising deferred companion amendments. Review the combined post-incorporation result. On acceptance, fold only the accepted normative change into the design body, advance the design's `revision` once, and mark the amendment `incorporated` in the same change. Verify semantic incorporation. Retained amendments are history, never governing overlays.
 - **API families.** Lifecycle metadata lives on the owning source or `api-contract` companion, not in OpenAPI wire-version fields.

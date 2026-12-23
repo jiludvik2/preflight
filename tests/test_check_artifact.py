@@ -626,6 +626,82 @@ class CheckArtifactCLITests(unittest.TestCase):
         self.assertEqual(1, res_text.returncode)
         self.assertIn(f"{bad_doc}: missing required field 'id'", res_text.stdout)
 
+    def test_extra_key_allowlist_preserves_typo_and_forbidden_checks(self) -> None:
+        scoped_doc = self.root / "scoped.md"
+        scoped_doc.write_text(
+            doc(
+                "type: design\nid: DESIGN-001\nstatus: proposed\n"
+                "owner: billing\narchetype: capability"
+            ),
+            encoding="utf-8",
+        )
+        res_ok = self.run_cli(
+            "--extra-key", "owner", "--extra-key", "archetype", scoped_doc
+        )
+        self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+        # Cross-check also honours --extra-key while rejecting typos in other keys
+        typo_doc = self.root / "typo.md"
+        typo_doc.write_text(
+            doc(
+                "type: design\nid: DESIGN-002\nstatus: proposed\n"
+                "owner: billing\npremisis:\n  - ADR-001"
+            ),
+            encoding="utf-8",
+        )
+        res_typo = self.run_cli(
+            "--cross-check",
+            "--extra-key",
+            "owner",
+            "--extra-key",
+            "archetype",
+            scoped_doc,
+            typo_doc,
+        )
+        self.assertEqual(1, res_typo.returncode)
+        self.assertIn("unknown frontmatter key 'premisis'", res_typo.stdout)
+        self.assertNotIn("unknown frontmatter key 'owner'", res_typo.stdout)
+
+        # Passing a known lifecycle key to --extra-key never bypasses forbidden checks
+        bad_adr = self.root / "adr.md"
+        bad_adr.write_text(
+            doc("type: adr\nid: ADR-001\nstatus: proposed\nrevision: 1", ADR_BODY),
+            encoding="utf-8",
+        )
+        res_known = self.run_cli("--extra-key", "revision", bad_adr)
+        self.assertEqual(1, res_known.returncode)
+        self.assertIn("field 'revision' is forbidden", res_known.stdout)
+
+        # Invalid --extra-key values fail with InputError (exit code 2)
+        res_bad_flag = self.run_cli("--extra-key", "bad key!", scoped_doc)
+        self.assertEqual(2, res_bad_flag.returncode)
+        self.assertIn("invalid --extra-key", res_bad_flag.stderr)
+
+        res_dash_flag = self.run_cli("--extra-key=-leading", scoped_doc)
+        self.assertEqual(2, res_dash_flag.returncode)
+        self.assertIn("invalid --extra-key", res_dash_flag.stderr)
+
+        # Direct Python API honors set[str] extra_keys and validates invalid keys
+        rep_api_ok = check_artifact.check_file(
+            scoped_doc, extra_keys={"owner", "archetype"}
+        )
+        self.assertEqual((), rep_api_ok.findings)
+        rep_api_typo = check_artifact.check_text(
+            typo_doc.read_text(encoding="utf-8"),
+            path="typo.md",
+            extra_keys={"owner"},
+        )
+        self.assertTrue(
+            any(
+                "unknown frontmatter key 'premisis'" in f.message
+                for f in rep_api_typo.findings
+            )
+        )
+        with self.assertRaises(check_artifact.InputError):
+            check_artifact.check_text(
+                scoped_doc.read_text(encoding="utf-8"), extra_keys={"bad key!"}
+            )
+
     def test_exit_code_2_on_io_and_encoding_errors(self) -> None:
         missing = self.root / "missing.md"
         self.assertEqual(2, self.run_cli(missing).returncode)
@@ -719,168 +795,6 @@ class CheckArtifactCLITests(unittest.TestCase):
 
 
 class CheckArtifactBodyLintTests(unittest.TestCase):
-    def _adr(
-        self,
-        *,
-        status: str = "proposed",
-        decision: str = "`ADR-005-D1` MUST: Publish standalone read-only feeds.",
-        alternatives: str = (
-            "| Option | Summary |\n| --- | --- |\n"
-            "| 1. Standalone feed | Selected |\n| 2. Status quo | Do nothing |"
-        ),
-    ) -> str:
-        fm = f"type: adr\nid: ADR-005\nstatus: {status}\n" + (
-            'accepted_on: "2026-12-18"\nacceptance_ref: operator\n'
-            if status == "accepted"
-            else ""
-        )
-        body = f"""
-# Example ADR
-
-## Context
-
-Context text.
-
-## Requirements
-
-Criteria.
-
-## Alternatives
-
-{alternatives}
-
-## Decision
-
-{decision}
-
-## Justification
-
-Evidence.
-
-## Consequences
-
-Narrows `ADR-003-D1`.
-
-## Verification
-
-Observed proof.
-
-## References
-
-- [artifacts](artifacts.md)
-"""
-        return doc(fm, body)
-
-    def test_adr_decision_purity_and_historical_gating(self) -> None:
-        clean = self._adr()
-        self.assertEqual((), check_artifact.check_text(clean, path="adr.md").findings)
-
-        bad_patch = self._adr(
-            decision=(
-                "`ADR-005-D1` MUST: Make service sole owner, amending `ADR-002-R1`, "
-                "`ADR-002-R2`, `DESIGN-004-AMENDMENT-002`, and refining `REQUIREMENTS-004`."
-            )
-        )
-        rep = check_artifact.check_text(bad_patch, path="adr.md")
-        self.assertEqual(3, len(rep.findings), rep.findings)
-        msgs = "\n".join(f.message for f in rep.findings)
-        self.assertIn("ADR-002", msgs)
-        self.assertIn("DESIGN-004-AMENDMENT-002", msgs)
-        self.assertIn("REQUIREMENTS-004", msgs)
-        self.assertIn("## Consequences", msgs)
-
-        accepted_legacy = self._adr(
-            status="accepted",
-            decision=(
-                "`ADR-005-D1` MUST: Own raw archive, amending `ADR-002-R1`.\n\n"
-                "`ADR-005-D2` MUST: Export net-new receipts, amending `ADR-002-D2`."
-            ),
-        )
-        self.assertEqual(
-            (), check_artifact.check_text(accepted_legacy, path="adr.md").findings
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            legacy_path = Path(tmp) / "adr-legacy.md"
-            legacy_path.write_text(accepted_legacy, encoding="utf-8")
-            cli_default = subprocess.run(
-                [sys.executable, str(SCRIPT), str(legacy_path)],
-                capture_output=True,
-                text=True,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-            )
-            self.assertEqual(0, cli_default.returncode, cli_default.stdout)
-            cli_strict = subprocess.run(
-                [sys.executable, str(SCRIPT), "--strict-historical", str(legacy_path)],
-                capture_output=True,
-                text=True,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-            )
-            self.assertEqual(1, cli_strict.returncode, cli_strict.stdout)
-            self.assertIn("ADR-002", cli_strict.stdout)
-            self.assertIn("2 separate rules", cli_strict.stdout)
-
-    def test_adr_multi_decision_and_alternatives_minimum(self) -> None:
-        bundled = self._adr(
-            decision=(
-                "`ADR-005-D1` MUST: Enable webhook retries.\n\n"
-                "`ADR-005-D2` MUST: Gate on session open.\n\n"
-                "`ADR-005-D3` MUST: Publish standalone feeds."
-            )
-        )
-        rep = check_artifact.check_text(bundled, path="adr.md")
-        self.assertEqual(1, len(rep.findings), rep.findings)
-        self.assertIn("3 separate rules", rep.findings[0].message)
-
-        numbered = self._adr(
-            decision="1. Enable webhook retries.\n2. Publish standalone feeds."
-        )
-        rep_num = check_artifact.check_text(numbered, path="adr.md")
-        self.assertEqual(1, len(rep_num.findings), rep_num.findings)
-        self.assertIn("2 separate rules", rep_num.findings[0].message)
-
-        h3_split = self._adr(
-            decision="### Rule A\n\nKeep feeds isolated.\n\n### Rule B\n\nGate on open."
-        )
-        rep_h3 = check_artifact.check_text(h3_split, path="adr.md")
-        self.assertEqual(1, len(rep_h3.findings), rep_h3.findings)
-        self.assertIn("2 separate rules", rep_h3.findings[0].message)
-
-        indented_subitems = self._adr(
-            decision=(
-                "`ADR-005-D1` MUST: Publish standalone feeds with two properties:\n"
-                "    1. Immutable per release.\n"
-                "    2. Read-only for consumers."
-            )
-        )
-        self.assertEqual(
-            (), check_artifact.check_text(indented_subitems, path="adr.md").findings
-        )
-
-        approved = self._adr(
-            decision=(
-                "<!-- preflight:coupled-rules approved_by=lead -->\n"
-                "`ADR-005-D1` MUST: Primary rule.\n\n"
-                "`ADR-005-D2` MUST: Inseparable paired rule."
-            )
-        )
-        self.assertEqual(
-            (), check_artifact.check_text(approved, path="adr.md").findings
-        )
-
-        one_alt_bullets = self._adr(
-            alternatives="### Option A\n\n- Pro: fast.\n- Con: complex."
-        )
-        rep_alt = check_artifact.check_text(one_alt_bullets, path="adr.md")
-        self.assertEqual(1, len(rep_alt.findings), rep_alt.findings)
-        self.assertIn("at least 2", rep_alt.findings[0].message)
-
-        historical = self._adr(
-            alternatives="Historical recovery: alternatives were unknown at adoption."
-        )
-        self.assertEqual(
-            (), check_artifact.check_text(historical, path="adr.md").findings
-        )
-
     def test_typed_decision_table_contract_and_untyped_markdown(self) -> None:
         valid_table = """# Model
 
@@ -914,7 +828,7 @@ Observed proof.
             )
             self.assertEqual(0, cli_ok.returncode, cli_ok.stdout + cli_ok.stderr)
 
-        trivial_table = """# Model
+        small_table = """# Model
 
 ### Small decision table
 
@@ -924,11 +838,41 @@ Observed proof.
 | YES | * | HOLD |
 | NO | * | STAY_FLAT |
 """
-        rep_triv = check_artifact.check_text(
-            trivial_table, path="model.md", allow_untyped_markdown=True
+        self.assertEqual(
+            (),
+            check_artifact.check_text(
+                small_table, path="model.md", allow_untyped_markdown=True
+            ).findings,
         )
-        self.assertEqual(1, len(rep_triv.findings), rep_triv.findings)
-        self.assertIn("minimum 2 inputs and 3 rows", rep_triv.findings[0].message)
+
+        single_input_table = """# Model
+
+<!-- decision-table: hit_policy=unique; inputs=active:bool; outputs=action:enum(ALLOW,DENY) -->
+| active | action |
+| --- | --- |
+| TRUE | ALLOW |
+| FALSE | DENY |
+"""
+        self.assertEqual(
+            (),
+            check_artifact.check_text(
+                single_input_table, path="model.md", allow_untyped_markdown=True
+            ).findings,
+        )
+
+        empty_table = """# Model
+
+<!-- decision-table: hit_policy=unique; inputs=active:bool; outputs=action:enum(ALLOW,DENY) -->
+| active | action |
+| --- | --- |
+
+| BOGUS | INVALID |
+"""
+        rep_empty = check_artifact.check_text(
+            empty_table, path="model.md", allow_untyped_markdown=True
+        )
+        self.assertEqual(1, len(rep_empty.findings), rep_empty.findings)
+        self.assertIn("at least one data row", rep_empty.findings[0].message)
 
         short_circuit_three_rows = """# Model
 
@@ -1033,6 +977,257 @@ Lead-in prose breaks the adjacency.
         )
         self.assertEqual(1, len(rep_mal.findings), rep_mal.findings)
         self.assertIn("malformed", rep_mal.findings[0].message)
+
+    def test_first_hit_policy_shadowing_and_literal_any_enum(self) -> None:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+
+        def check_ok(text: str) -> None:
+            rep = check_artifact.check_text(
+                text, path="model.md", allow_untyped_markdown=True
+            )
+            self.assertEqual((), rep.findings, rep.findings)
+
+        def check_one_finding(text: str, needle: str) -> None:
+            rep = check_artifact.check_text(
+                text, path="model.md", allow_untyped_markdown=True
+            )
+            self.assertEqual(1, len(rep.findings), rep.findings)
+            self.assertIn(needle, rep.findings[0].message)
+
+        # 1. Healthcare ED triage (first-match near-miss pass + reversed shadow fail via CLI).
+        triage_ok = """# Triage
+
+<!-- decision-table: hit_policy=first; inputs=airway_compromised:bool, chest_pain:bool, fever:bool; outputs=triage:enum(IMMEDIATE,URGENT,STANDARD) -->
+| airway_compromised | chest_pain | fever | triage |
+| --- | --- | --- | --- |
+| TRUE | * | * | IMMEDIATE |
+| * | TRUE | * | URGENT |
+| FALSE | FALSE | * | STANDARD |
+"""
+        triage_shadowed = """# Triage
+
+<!-- decision-table: hit_policy=first; inputs=airway_compromised:bool, chest_pain:bool, fever:bool; outputs=triage:enum(IMMEDIATE,URGENT,STANDARD) -->
+| airway_compromised | chest_pain | fever | triage |
+| --- | --- | --- | --- |
+| * | * | * | STANDARD |
+| TRUE | * | * | IMMEDIATE |
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_path = Path(tmp) / "triage-ok.md"
+            ok_path.write_text(triage_ok, encoding="utf-8")
+            res_ok = subprocess.run(
+                [sys.executable, str(SCRIPT), "--allow-untyped-markdown", str(ok_path)],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+            bad_path = Path(tmp) / "triage-bad.md"
+            bad_path.write_text(triage_shadowed, encoding="utf-8")
+            res_bad = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--allow-untyped-markdown",
+                    str(bad_path),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(1, res_bad.returncode, res_bad.stdout + res_bad.stderr)
+            self.assertIn("shadowed by earlier row", res_bad.stdout)
+
+        # 2. Cloud IAM RBAC with literal ANY enum member vs wildcard ANY.
+        iam_first = """# IAM
+
+<!-- decision-table: hit_policy=first; inputs=suspended:bool, role:enum(AUDITOR,ADMIN,MEMBER), scope:enum(NONE,OWN,ANY); outputs=effect:enum(DENY,ALLOW) -->
+| suspended | role | scope | effect |
+| --- | --- | --- | --- |
+| TRUE | * | * | DENY |
+| FALSE | ADMIN | ANY | ALLOW |
+| FALSE | ADMIN | OWN | ALLOW |
+| * | * | * | DENY |
+"""
+        check_ok(iam_first)
+
+        iam_unique_literal_any = """# IAM
+
+<!-- decision-table: hit_policy=unique; inputs=scope:enum(NONE,OWN,ANY); outputs=effect:enum(DENY,ALLOW) -->
+| scope | effect |
+| --- | --- |
+| ANY | ALLOW |
+| NONE | DENY |
+"""
+        check_ok(iam_unique_literal_any)
+
+        iam_output_literal_any = """# IAM
+
+<!-- decision-table: hit_policy=unique; inputs=admin:bool; outputs=scope:enum(NONE,OWN,ANY) -->
+| admin | scope |
+| --- | --- |
+| TRUE | ANY |
+| FALSE | OWN |
+"""
+        check_ok(iam_output_literal_any)
+        check_one_finding(
+            iam_output_literal_any.replace("| TRUE | ANY |", "| TRUE | * |"),
+            "output cell",
+        )
+
+        iam_unique_wildcard_any = """# IAM
+
+<!-- decision-table: hit_policy=unique; inputs=scope:enum(NONE,OWN); outputs=effect:enum(DENY,ALLOW) -->
+| scope | effect |
+| --- | --- |
+| ANY | ALLOW |
+| NONE | DENY |
+"""
+        check_one_finding(iam_unique_wildcard_any, "overlapping rows")
+
+        # Literal ANY/any enum reserves case-insensitive ANY for exact domain matching.
+        for bad_cell in ("any", "Any"):
+            trailing_bad_any = f"""# IAM
+
+<!-- decision-table: hit_policy=first; inputs=scope:enum(NONE,OWN,ANY); outputs=effect:enum(DENY,ALLOW) -->
+| scope | effect |
+| --- | --- |
+| OWN | ALLOW |
+| {bad_cell} | DENY |
+"""
+            leading_bad_any = f"""# IAM
+
+<!-- decision-table: hit_policy=first; inputs=scope:enum(NONE,OWN,ANY); outputs=effect:enum(DENY,ALLOW) -->
+| scope | effect |
+| --- | --- |
+| {bad_cell} | ALLOW |
+| OWN | DENY |
+| NONE | DENY |
+"""
+            for label, table in (
+                (f"trailing_{bad_cell}", trailing_bad_any),
+                (f"leading_{bad_cell}", leading_bad_any),
+            ):
+                with self.subTest(label=label):
+                    rep = check_artifact.check_text(
+                        table, path="model.md", allow_untyped_markdown=True
+                    )
+                    self.assertEqual(1, len(rep.findings), rep.findings)
+                    self.assertIn("not in declared domain", rep.findings[0].message)
+                    self.assertIn("wildcard '*'", rep.findings[0].message)
+
+        lower_any_ok = """# IAM
+
+<!-- decision-table: hit_policy=first; inputs=scope:enum(none,own,any); outputs=effect:enum(DENY,ALLOW) -->
+| scope | effect |
+| --- | --- |
+| any | ALLOW |
+| own | ALLOW |
+| none | DENY |
+"""
+        check_ok(lower_any_ok)
+
+        lower_any_upper_cell = lower_any_ok.replace(
+            "| any | ALLOW |", "| ANY | ALLOW |"
+        )
+        with self.subTest(label="lowercase_enum_rejects_uppercase_ANY"):
+            rep = check_artifact.check_text(
+                lower_any_upper_cell, path="model.md", allow_untyped_markdown=True
+            )
+            self.assertEqual(1, len(rep.findings), rep.findings)
+            self.assertIn("not in declared domain", rep.findings[0].message)
+            self.assertIn("wildcard '*'", rep.findings[0].message)
+
+        # 3. Exact union cover and exhausted trailing catch-all.
+        union_cover = """# Cover
+
+<!-- decision-table: hit_policy=first; inputs=a:bool, b:bool; outputs=out:enum(X,Y,Z) -->
+| a | b | out |
+| --- | --- | --- |
+| TRUE | * | X |
+| FALSE | * | Y |
+| * | TRUE | Z |
+"""
+        check_one_finding(union_cover, "covered by earlier rows")
+
+        exhausted_catch_all = """# Cover
+
+<!-- decision-table: hit_policy=first; inputs=a:bool, b:bool; outputs=out:enum(X,Y,Z) -->
+| a | b | out |
+| --- | --- | --- |
+| TRUE | * | X |
+| FALSE | * | Y |
+| * | * | Z |
+"""
+        check_one_finding(exhausted_catch_all, "covered by earlier rows")
+
+        # 4. Duplicate rows under bool canonicalization (YES vs TRUE).
+        bool_dup = """# Bool
+
+<!-- decision-table: hit_policy=first; inputs=a:bool, b:bool; outputs=out:enum(X,Y) -->
+| a | b | out |
+| --- | --- | --- |
+| TRUE | FALSE | X |
+| YES | NO | Y |
+"""
+        check_one_finding(bool_dup, "shadowed by earlier row")
+
+        # 5. Valid partial-coverage hit_policy=first (impossible combinations omitted).
+        partial_first = """# Partial
+
+<!-- decision-table: hit_policy=first; inputs=paid:bool, shipped:bool; outputs=action:enum(CANCEL,SHIP) -->
+| paid | shipped | action |
+| --- | --- | --- |
+| TRUE | FALSE | SHIP |
+| FALSE | FALSE | CANCEL |
+"""
+        check_ok(partial_first)
+
+        # 6. Valid hit_policy=collect with overlapping and identical input rows.
+        collect_overlap = """# Collect
+
+<!-- decision-table: hit_policy=collect; inputs=a:bool, b:bool; outputs=tag:enum(R1,R2,R3) -->
+| a | b | tag |
+| --- | --- | --- |
+| * | * | R1 |
+| TRUE | * | R2 |
+| TRUE | * | R3 |
+"""
+        check_ok(collect_overlap)
+
+        # 7. Mixed finite + expr/any inputs skip shadowing checks.
+        mixed_inputs = """# Mixed
+
+<!-- decision-table: hit_policy=first; inputs=flag:bool, amount:expr, note:any; outputs=out:enum(A,B) -->
+| flag | amount | note | out |
+| --- | --- | --- | --- |
+| * | * | * | A |
+| TRUE | > 100 | urgent | B |
+"""
+        check_ok(mixed_inputs)
+
+        # 8. Large Cartesian product (6**5 = 7776 > 4096) keeps pairwise shadowing check.
+        large_ok = """# Large
+
+<!-- decision-table: hit_policy=first; inputs=c1:enum(A,B,C,D,E,F), c2:enum(A,B,C,D,E,F), c3:enum(A,B,C,D,E,F), c4:enum(A,B,C,D,E,F), c5:enum(A,B,C,D,E,F); outputs=out:enum(X,Y,Z) -->
+| c1 | c2 | c3 | c4 | c5 | out |
+| --- | --- | --- | --- | --- | --- |
+| A | * | * | * | * | X |
+| * | B | * | * | * | Y |
+| * | * | * | * | * | Z |
+"""
+        check_ok(large_ok)
+
+        large_shadowed = """# Large
+
+<!-- decision-table: hit_policy=first; inputs=c1:enum(A,B,C,D,E,F), c2:enum(A,B,C,D,E,F), c3:enum(A,B,C,D,E,F), c4:enum(A,B,C,D,E,F), c5:enum(A,B,C,D,E,F); outputs=out:enum(X,Y) -->
+| c1 | c2 | c3 | c4 | c5 | out |
+| --- | --- | --- | --- | --- | --- |
+| A | * | * | * | * | X |
+| A | B | C | D | E | Y |
+"""
+        check_one_finding(large_shadowed, "shadowed by earlier row")
 
     def test_design_amendment_cross_check_targets(self) -> None:
         sha = "a" * 40
@@ -1201,6 +1396,262 @@ Lead-in prose breaks the adjacency.
         )
         self.assertEqual(2, dup_err.returncode, dup_err.stdout + dup_err.stderr)
         self.assertIn("may only be passed once", dup_err.stderr)
+
+    def test_open_questions_frontmatter_lifecycle_and_coverage_isolation(
+        self,
+    ) -> None:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), *args],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+
+        sha = "a" * 40
+        proposed_headers = (
+            "type: requirements\nid: REQUIREMENTS-001\nstatus: proposed",
+            "type: domain-model\nstatus: proposed",
+            "type: domain-workflow\nstatus: proposed",
+            "type: architecture\nid: ARCH-001\nstatus: proposed",
+            "type: adr\nid: ADR-001\nstatus: proposed",
+            "type: design\nid: DESIGN-001\nstatus: proposed",
+            "type: api-contract\nid: API-001\nstatus: proposed\ncontract_paths:\n  - api.yaml",
+            "type: roadmap\nid: ROADMAP-001\nstatus: proposed",
+            (
+                "type: design-amendment\nid: DESIGN-001-AMENDMENT-001\n"
+                f"design_id: DESIGN-001\nstatus: proposed\nbased_on_revision: 1\n"
+                f'based_on_ref: "{sha}"\naffected_scopes:\n  - Retry'
+            ),
+            (
+                "type: design-amendment\nid: DESIGN-001-AMENDMENT-002\n"
+                f"design_id: DESIGN-001\nstatus: rejected\nbased_on_revision: 1\n"
+                f'based_on_ref: "{sha}"\naffected_scopes:\n  - Retry'
+            ),
+        )
+        adr_body = (
+            "\n# Title\n\n## Context\nC.\n## Requirements\nR.\n## Alternatives\n"
+            "| Option | Summary |\n| --- | --- |\n| 1. A | a |\n| 2. B | b |\n"
+            "## Decision\nD.\n## Justification\nJ.\n## Consequences\nC.\n"
+            "## Verification\nV.\n## References\n- Ref.\n"
+        )
+        for hdr in proposed_headers:
+            body = adr_body if "type: adr" in hdr else "\n# Title\n\nBody.\n"
+            ok_doc = doc(
+                hdr
+                + "\nopen_questions:\n"
+                + '  - "REQ-001-002: confirm duty when value < 150 and weight > 2kg"\n'
+                + '  - "Confirm TechState -> BizState mapping before acceptance"\n',
+                body,
+            )
+            self.assertEqual(
+                (), check_artifact.check_text(ok_doc, path="ok.md").findings, hdr
+            )
+
+        forbidden_headers = (
+            (
+                "type: requirements\nid: REQUIREMENTS-002\nstatus: accepted\n"
+                'revision: 1\naccepted_on: "2026-12-21"\nacceptance_ref: "PR #1"',
+                "when status is 'accepted'",
+            ),
+            (
+                "type: design\nid: DESIGN-002\nstatus: superseded\n"
+                'revision: 1\naccepted_on: "2026-12-21"\nacceptance_ref: "PR #1"\n'
+                "supersession_reason: retired",
+                "when status is 'superseded'",
+            ),
+            (
+                "type: adr\nid: ADR-002\nstatus: accepted\n"
+                'accepted_on: "2026-12-21"\nacceptance_ref: "PR #1"',
+                "when status is 'accepted'",
+            ),
+            (
+                "type: design-amendment\nid: DESIGN-001-AMENDMENT-003\n"
+                f"design_id: DESIGN-001\nstatus: incorporated\nbased_on_revision: 1\n"
+                f'based_on_ref: "{sha}"\naffected_scopes:\n  - Retry\n'
+                'incorporated_revision: 2\naccepted_on: "2026-12-21"\nacceptance_ref: "PR #2"',
+                "for design-amendment with status 'incorporated'",
+            ),
+        )
+        for hdr, expected_msg in forbidden_headers:
+            body = adr_body if "type: adr" in hdr else "\n# Title\n\nBody.\n"
+            bad_doc = doc(hdr + '\nopen_questions:\n  - "Still open."', body)
+            rep = check_artifact.check_text(bad_doc, path="bad.md")
+            self.assertTrue(
+                any(
+                    "field 'open_questions' is forbidden" in f.message
+                    and expected_msg in f.message
+                    for f in rep.findings
+                ),
+                rep.findings,
+            )
+
+        # Empty list, scalar, null, empty item, unquoted colon mapping, and real <placeholder>.
+        base = "type: requirements\nid: REQUIREMENTS-003\nstatus: proposed\n"
+        for bad_oq, needle in (
+            ("open_questions: []", "nonempty list"),
+            ('open_questions: "single string"', "nonempty list"),
+            ("open_questions: null", "nonempty list"),
+            ('open_questions:\n  - ""', "must not be empty"),
+            ("open_questions:\n  - REQ-001-001: unquoted colon", "quote strings"),
+            ('open_questions:\n  - "Confirm <threshold> before merge"', "placeholder"),
+        ):
+            rep = check_artifact.check_text(doc(base + bad_oq), path="bad_oq.md")
+            self.assertTrue(
+                any(needle in f.message for f in rep.findings),
+                f"{bad_oq}: {rep.findings}",
+            )
+
+        # Front-matter open_questions never triggers duplicate REQ-* or masks missing coverage.
+        req_doc = "\n".join(
+            [
+                "---",
+                "type: requirements",
+                "id: REQUIREMENTS-010",
+                "status: proposed",
+                "open_questions:",
+                '  - "REQ-010-001: confirm effective date before acceptance."',
+                '  - "REQ-010-002: confirm filing scope before acceptance."',
+                "---",
+                "",
+                "# Customs requirements",
+                "",
+                "- REQ-010-001: Apply duty threshold.",
+                "- REQ-010-002: Collect shipper tax identifier.",
+                "",
+                "## Acceptance",
+                "",
+                "- Verify REQ-010-001 against sample parcel.",
+                "",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            single = root / "requirements-010-customs.md"
+            single.write_text(req_doc, encoding="utf-8")
+            res_ok = run_cli(str(single))
+            self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+
+            cross_dir = root / "cross"
+            cross_dir.mkdir()
+            (cross_dir / "requirements-010-customs.md").write_text(
+                req_doc, encoding="utf-8"
+            )
+            res_cross = run_cli("--cross-check", str(cross_dir))
+            self.assertEqual(
+                1, res_cross.returncode, res_cross.stdout + res_cross.stderr
+            )
+            self.assertIn(
+                "requirement 'REQ-010-002' has no acceptance or verification reference",
+                res_cross.stdout,
+            )
+
+    def test_premises_and_recommended_by_frontmatter_policies(self) -> None:
+        sha = "a" * 40
+        adr_body = (
+            "\n# Title\n\n## Context\nC.\n## Requirements\nR.\n## Alternatives\n"
+            "| Option | Summary |\n| --- | --- |\n| 1. A | a |\n| 2. B | b |\n"
+            "## Decision\nD.\n## Justification\nJ.\n## Consequences\nC.\n"
+            "## Verification\nV.\n## References\n- Ref.\n"
+        )
+        type_bases = (
+            ("requirements", "id: REQUIREMENTS-001\n"),
+            ("domain-model", ""),
+            ("domain-workflow", ""),
+            ("architecture", "id: ARCH-001\n"),
+            ("adr", "id: ADR-001\n"),
+            ("design", "id: DESIGN-001\n"),
+            ("api-contract", "id: API-001\ncontract_paths:\n  - api.yaml\n"),
+            ("roadmap", "id: ROADMAP-001\n"),
+        )
+        for doc_type, extra in type_bases:
+            body = adr_body if doc_type == "adr" else "\n# Title\n\nBody.\n"
+            rev = "" if doc_type == "adr" else "revision: 1\n"
+            statuses = (
+                "status: proposed\n",
+                f'status: accepted\n{rev}accepted_on: "2026-12-22"\nacceptance_ref: "PR #1"\n',
+                f'status: superseded\n{rev}accepted_on: "2026-12-22"\nacceptance_ref: "PR #1"\n'
+                "supersession_reason: retired\n",
+            )
+            for st in statuses:
+                hdr = (
+                    f"type: {doc_type}\n{extra}{st}"
+                    "premises:\n"
+                    "  - ADR-002\n"
+                    "  - RFC-014\n"
+                    "  - docs/apis/partner/openapi.yaml\n"
+                )
+                rep = check_artifact.check_text(doc(hdr, body), path=f"{doc_type}.md")
+                self.assertEqual((), rep.findings, f"{doc_type} {st}: {rep.findings}")
+
+                if doc_type == "adr":
+                    for rec in ('"agent:model"', '"human"', '"unknown"'):
+                        adr_hdr = f"{hdr}recommended_by: {rec}\n"
+                        rep_rec = check_artifact.check_text(
+                            doc(adr_hdr, body), path="adr.md"
+                        )
+                        self.assertEqual((), rep_rec.findings, f"{rec}: {rep_rec}")
+                else:
+                    bad_rec = check_artifact.check_text(
+                        doc(hdr + 'recommended_by: "agent"\n', body),
+                        path=f"{doc_type}.md",
+                    )
+                    self.assertTrue(
+                        any(
+                            "field 'recommended_by' is forbidden" in f.message
+                            for f in bad_rec.findings
+                        ),
+                        f"{doc_type}: {bad_rec.findings}",
+                    )
+
+        amend_hdr = (
+            "type: design-amendment\nid: DESIGN-001-AMENDMENT-001\n"
+            f"design_id: DESIGN-001\nstatus: proposed\nbased_on_revision: 1\n"
+            f'based_on_ref: "{sha}"\naffected_scopes:\n  - Retry\n'
+        )
+        for bad_key, bad_val in (
+            ("premises", "premises:\n  - ADR-001\n"),
+            ("recommended_by", 'recommended_by: "agent"\n'),
+        ):
+            rep_am = check_artifact.check_text(doc(amend_hdr + bad_val), path="am.md")
+            self.assertTrue(
+                any(
+                    f"field {bad_key!r} is forbidden" in f.message
+                    for f in rep_am.findings
+                ),
+                rep_am.findings,
+            )
+
+        design_base = "type: design\nid: DESIGN-002\nstatus: proposed\n"
+        for bad_prem, needle in (
+            ("premises: []", "nonempty list"),
+            ('premises: "ADR-001"', "nonempty list"),
+            ('premises:\n  - ""', "must not be empty"),
+            ('premises:\n  - "<ADR-001>"', "placeholder"),
+            ("premises:\n  - DESIGN-001-AMENDMENT-001", "design-amendment"),
+        ):
+            rep_bp = check_artifact.check_text(doc(design_base + bad_prem), path="b.md")
+            self.assertTrue(
+                any(needle in f.message for f in rep_bp.findings),
+                f"{bad_prem}: {rep_bp.findings}",
+            )
+
+        adr_base = "type: adr\nid: ADR-003\nstatus: proposed\n"
+        for bad_rb, needle in (
+            ("recommended_by:\n  - agent", "scalar string"),
+            ('recommended_by: ""', "must not be empty"),
+            ("recommended_by: null", "must not be empty"),
+            ('recommended_by: "<who>"', "placeholder"),
+        ):
+            rep_rb = check_artifact.check_text(
+                doc(adr_base + bad_rb, adr_body), path="rb.md"
+            )
+            self.assertTrue(
+                any(needle in f.message for f in rep_rb.findings),
+                f"{bad_rb}: {rep_rb.findings}",
+            )
 
 
 if __name__ == "__main__":

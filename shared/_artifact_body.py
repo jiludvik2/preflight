@@ -1,87 +1,17 @@
-"""Body-level structural lints for ADRs, decision tables, placeholders, and durable scope."""
+"""Validation of opt-in typed Markdown decision-table blocks."""
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-import _artifact_types as _at
 from _artifact_types import Finding
-from _preflight_io import (
-    HTML_APPROVED_TERMS_RE,
-    INLINE_CODE_RE,
-    PLACEHOLDER_LABEL_RE,
-    TRANSIENT_DELIVERY_ID_RE,
-    collect_declared_terms,
-    consume_html_comment,
-    extract_terms_from_comments,
-    is_approved_at,
-    norm_term,
-    strip_html_comments,
-)
+from _preflight_io import consume_html_comment
 
-_ADR_RULE_TAG_RE = re.compile(r"`?(ADR-\d{3,}-D\d+)`?")
-_AMENDMENT_ID_REF_RE = re.compile(
-    r"\b(?:DESIGN|REQUIREMENTS|ARCHITECTURE|API-CONTRACT)-\d{3,}-AMENDMENT-\d{3,}\b"
-)
-_NUMBERED_ITEM_RE = re.compile(r"^ {0,3}\d+\.\s+\S")
-_LIST_ITEM_RE = re.compile(r"^ {0,3}[-*]\s+\S")
-_H3_RE = re.compile(r"^ {0,3}###\s+\S")
-_COUPLED_APPROVED_RE = re.compile(
-    r"<!--\s*preflight:coupled-rules\b[^>]*\bapproved_by\s*=\s*\S[^>]*-->"
-)
-_HISTORICAL_RECOVERY_RE = re.compile(
-    r"\b(?:historical recovery|undocumented rationale|alternatives (?:are|were) unknown)\b",
-    re.IGNORECASE,
-)
 _DT_HEADER_RE = re.compile(r"<!--\s*decision-table:\s*(.*?)\s*-->", re.DOTALL)
-_MD_LINK_KEEP_LABEL_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
-_LEADING_SEC_NUM_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
-_H2_H3_RE = re.compile(r"^ {0,3}(#{2,3})\s+(.*?)\s*(?:#+\s*)?$")
-_SKIP_PLACEHOLDER_SECTIONS = frozenset(
-    {"references", "alternatives", "as-built", "observed"}
-)
-_SKIP_TRANSIENT_ID_SECTIONS = frozenset(
-    {
-        "references",
-        "related authorities",
-        "related documents",
-        "alternatives",
-        "as-built",
-        "observed",
-        "revision history",
-        "changelog",
-    }
-)
-_TRANSIENT_EXEC_HEADING_RE = re.compile(
-    r"\b(?:"
-    r"(?:current|legacy|old)(?:-|\s+)to(?:-|\s+)(?:target|new)"
-    r"|(?:implementation|execution)\s+plan"
-    r"|delivery\s+(?:plan|units)"
-    r"|work\s+breakdown"
-    r"|rollout\s+schedule"
-    r"|(?:one[- ]off|live)\s+migration"
-    r"|migration\s+(?:plan|steps|checklist|map|procedure)"
-    r"|cutover\s+(?:plan|procedure|checklist|steps|gate)"
-    r"|pr\s+(?:landing\s+order|checklists?|units|breakdown|sequence)"
-    r"|ordered\s+(?:units|prs?)"
-    r"|clean[- ]room\s+(?:gate|rebuild\s+proof)"
-    r")\b",
-    re.IGNORECASE,
-)
-_GLOSSARY_SECTION_WORDS = frozenset(
-    {
-        "glossary",
-        "terminology",
-        "definitions",
-        "dictionary",
-        "domain terms",
-        "vocabulary",
-    }
-)
 _TABLE_SEP_CELL_RE = re.compile(r"^:?-{3,}:?$")
-_WILDCARDS = frozenset({"*", "ANY"})
 _BOOL_CANON: dict[str, str] = {
     "TRUE": "TRUE",
     "YES": "TRUE",
@@ -90,6 +20,7 @@ _BOOL_CANON: dict[str, str] = {
 }
 _BOOL_VALUES = frozenset({"TRUE", "FALSE"})
 _VALID_HIT_POLICIES = frozenset({"unique", "first", "collect"})
+_FIRST_COVER_MAX_PRODUCT = 4096
 
 
 @dataclass(frozen=True)
@@ -104,155 +35,6 @@ class _DecisionTableSpec:
     hit_policy: str
     inputs: tuple[_ColumnSpec, ...]
     outputs: tuple[_ColumnSpec, ...]
-
-
-def _split_h2_sections(
-    body_lines: Sequence[tuple[int, str]],
-) -> dict[str, list[tuple[int, str]]]:
-    sections: dict[str, list[tuple[int, str]]] = {}
-    current: str | None = None
-    for line_no, line in body_lines:
-        if not line.lstrip().startswith("###") and (m := _at.ADR_H2_RE.match(line)):
-            title = re.sub(r"(?:^|\s+)#+$", "", (m.group(1) or "").strip()).strip()
-            current = title
-            sections.setdefault(current, [])
-            continue
-        if current is not None:
-            sections[current].append((line_no, line))
-    return sections
-
-
-def _external_id_findings(
-    lines: Sequence[tuple[int, str]], path: str, doc_id: str | None
-) -> list[Finding]:
-    findings: list[Finding] = []
-    seen: set[tuple[int, str]] = set()
-    for line_no, line in lines:
-        for rx in (_at.DOC_ID_REF_RE, _AMENDMENT_ID_REF_RE, _at.REQ_ID_RE):
-            for match in rx.finditer(line):
-                ref = match.group(0)
-                if (doc_id is not None and ref == doc_id) or (line_no, ref) in seen:
-                    continue
-                seen.add((line_no, ref))
-                findings.append(
-                    Finding(
-                        path,
-                        line_no,
-                        f"## Decision references external artifact ID {ref!r}; "
-                        "state what is decided directly and move amendments, "
-                        "narrowings, refinements, or supersessions into ## Consequences",
-                    )
-                )
-    return findings
-
-
-def _check_adr_decision_section(
-    lines: Sequence[tuple[int, str]], path: str, doc_id: str | None
-) -> list[Finding]:
-    findings = _external_id_findings(lines, path, doc_id)
-    if any(_COUPLED_APPROVED_RE.search(ln) for _, ln in lines):
-        return findings
-    own_tags: list[tuple[int, str]] = []
-    seen_tags: set[str] = set()
-    numbered_lines: list[int] = []
-    h3_lines: list[int] = []
-    for line_no, line in lines:
-        for tag_m in _ADR_RULE_TAG_RE.finditer(line):
-            tag = tag_m.group(1)
-            if doc_id is not None and not tag.startswith(f"{doc_id}-"):
-                continue
-            if tag not in seen_tags:
-                seen_tags.add(tag)
-                own_tags.append((line_no, tag))
-        if _NUMBERED_ITEM_RE.match(line):
-            numbered_lines.append(line_no)
-        elif _H3_RE.match(line):
-            h3_lines.append(line_no)
-    count = max(len(own_tags), len(numbered_lines), len(h3_lines))
-    if count > 1:
-        first_ln = (
-            own_tags[1][0]
-            if len(own_tags) > 1
-            else (numbered_lines[1] if len(numbered_lines) > 1 else h3_lines[1])
-        )
-        findings.append(
-            Finding(
-                path,
-                first_ln,
-                f"## Decision defines {count} separate rules; split independently "
-                "decidable choices into separate ADRs per decisions.md so each "
-                "has its own ## Alternatives and lifecycle",
-            )
-        )
-    return findings
-
-
-def _count_table_data_rows(lines: Sequence[tuple[int, str]]) -> int:
-    rows = 0
-    in_table = False
-    seen_sep = False
-    for _, raw in lines:
-        s = raw.strip()
-        if not s.startswith("|"):
-            in_table, seen_sep = False, False
-            continue
-        cells = [c.strip() for c in s.strip("|").split("|")]
-        if not in_table:
-            in_table, seen_sep = True, False
-        elif not seen_sep and cells and all(_TABLE_SEP_CELL_RE.match(c) for c in cells):
-            seen_sep = True
-        elif seen_sep:
-            rows += 1
-    return rows
-
-
-def _check_adr_alternatives_section(
-    lines: Sequence[tuple[int, str]], path: str
-) -> list[Finding]:
-    if any(_HISTORICAL_RECOVERY_RE.search(ln) for _, ln in lines):
-        return []
-    table_rows = _count_table_data_rows(lines)
-    h3_count = sum(1 for _, ln in lines if _H3_RE.match(ln))
-    list_count = (
-        0
-        if h3_count > 0
-        else sum(
-            1
-            for _, ln in lines
-            if _LIST_ITEM_RE.match(ln) or _NUMBERED_ITEM_RE.match(ln)
-        )
-    )
-    if max(table_rows, h3_count, list_count) < 2:
-        first_ln = lines[0][0] if lines else None
-        return [
-            Finding(
-                path,
-                first_ln,
-                "## Alternatives must compare at least 2 credible options "
-                "(including a do-nothing or keep-status-quo baseline)",
-            )
-        ]
-    return []
-
-
-def check_adr_body(
-    body_lines: Sequence[tuple[int, str]],
-    path: str,
-    *,
-    doc_id: str | None,
-    status: str | None,
-    strict_historical: bool = False,
-) -> list[Finding]:
-    """Check ADR ## Decision purity, atomicity, and ## Alternatives minimum."""
-    if not strict_historical and status != "proposed":
-        return []
-    sections = _split_h2_sections(body_lines)
-    findings: list[Finding] = []
-    if "Decision" in sections:
-        findings.extend(_check_adr_decision_section(sections["Decision"], path, doc_id))
-    if "Alternatives" in sections:
-        findings.extend(_check_adr_alternatives_section(sections["Alternatives"], path))
-    return findings
 
 
 def _split_top_commas(raw: str) -> list[str]:
@@ -321,14 +103,43 @@ def _cell_values(
     cell: str, col: _ColumnSpec, *, allow_wildcard: bool = True
 ) -> frozenset[str] | None:
     norm = cell.strip().strip("`")
-    if allow_wildcard and norm.upper() in _WILDCARDS:
+    if col.kind == "enum" and norm in col.values:
+        return frozenset({norm})
+    has_any_member = col.kind == "enum" and any(v.upper() == "ANY" for v in col.values)
+    if allow_wildcard and (
+        norm == "*" or (norm.upper() == "ANY" and not has_any_member)
+    ):
         return col.values
     if col.kind == "bool":
         canon = _BOOL_CANON.get(norm.upper())
         return frozenset({canon}) if canon is not None else None
     if col.kind == "enum":
-        return frozenset({norm}) if norm in col.values else None
+        return None
     return frozenset()
+
+
+def _parse_finite_input_rows(
+    spec: _DecisionTableSpec,
+    data_rows: Sequence[tuple[int, list[str]]],
+) -> list[tuple[int, tuple[frozenset[str], ...]]] | None:
+    if not all(c.kind in {"enum", "bool"} for c in spec.inputs):
+        return None
+    row_sets: list[tuple[int, tuple[frozenset[str], ...]]] = []
+    for line_no, cells in data_rows:
+        parsed = [_cell_values(cells[i], col) for i, col in enumerate(spec.inputs)]
+        if any(p is None for p in parsed):
+            return None
+        row_sets.append((line_no, tuple(p for p in parsed if p is not None)))
+    return row_sets
+
+
+def _bounded_domain_product(cols: Sequence[_ColumnSpec], limit: int) -> int | None:
+    prod = 1
+    for col in cols:
+        prod *= len(col.values)
+        if prod > limit:
+            return None
+    return prod
 
 
 def _check_unique_disjointness(
@@ -336,16 +147,11 @@ def _check_unique_disjointness(
     spec: _DecisionTableSpec,
     data_rows: Sequence[tuple[int, list[str]]],
 ) -> list[Finding]:
-    if spec.hit_policy != "unique" or not all(
-        c.kind in {"enum", "bool"} for c in spec.inputs
-    ):
+    if spec.hit_policy != "unique":
         return []
-    row_sets: list[tuple[int, tuple[frozenset[str], ...]]] = []
-    for line_no, cells in data_rows:
-        parsed = [_cell_values(cells[i], col) for i, col in enumerate(spec.inputs)]
-        if any(p is None for p in parsed):
-            return []
-        row_sets.append((line_no, tuple(p for p in parsed if p is not None)))
+    row_sets = _parse_finite_input_rows(spec, data_rows)
+    if row_sets is None:
+        return []
     findings: list[Finding] = []
     for idx_a in range(len(row_sets)):
         ln_a, sets_a = row_sets[idx_a]
@@ -360,6 +166,56 @@ def _check_unique_disjointness(
                         f"(lines {ln_a} and {ln_b})",
                     )
                 )
+    return findings
+
+
+def _check_first_shadowing(
+    path: str,
+    spec: _DecisionTableSpec,
+    data_rows: Sequence[tuple[int, list[str]]],
+) -> list[Finding]:
+    if spec.hit_policy != "first":
+        return []
+    row_sets = _parse_finite_input_rows(spec, data_rows)
+    if row_sets is None:
+        return []
+    use_exact = (
+        _bounded_domain_product(spec.inputs, _FIRST_COVER_MAX_PRODUCT) is not None
+    )
+    seen_tuples: set[tuple[str, ...]] = set()
+    findings: list[Finding] = []
+    for idx_b, (ln_b, sets_b) in enumerate(row_sets):
+        shadowed_by = next(
+            (
+                ln_a
+                for ln_a, sets_a in row_sets[:idx_b]
+                if all(b <= a for a, b in zip(sets_a, sets_b, strict=True))
+            ),
+            None,
+        )
+        if shadowed_by is not None:
+            findings.append(
+                Finding(
+                    path,
+                    ln_b,
+                    f"decision table with hit_policy=first has unreachable row "
+                    f"at line {ln_b} shadowed by earlier row at line {shadowed_by}",
+                )
+            )
+            continue
+        if use_exact:
+            row_tuples = set(itertools.product(*sets_b))
+            if row_tuples <= seen_tuples:
+                findings.append(
+                    Finding(
+                        path,
+                        ln_b,
+                        f"decision table with hit_policy=first has unreachable row "
+                        f"at line {ln_b} covered by earlier rows",
+                    )
+                )
+            else:
+                seen_tuples.update(row_tuples)
     return findings
 
 
@@ -416,16 +272,6 @@ def _validate_one_decision_table(
             )
         ]
     findings: list[Finding] = []
-    if len(spec.inputs) < 2 or len(data_rows) < 3:
-        findings.append(
-            Finding(
-                path,
-                start_line,
-                f"decision table has {len(spec.inputs)} input(s) and {len(data_rows)} "
-                "data row(s) (minimum 2 inputs and 3 rows); replace trivial tables "
-                "with concise prose rules",
-            )
-        )
     expected_cols = [c.name for c in (*spec.inputs, *spec.outputs)]
     if headers != expected_cols:
         findings.append(
@@ -437,10 +283,20 @@ def _validate_one_decision_table(
             )
         )
         return findings
+    if not data_rows:
+        findings.append(
+            Finding(
+                path,
+                start_line,
+                "decision table must contain at least one data row",
+            )
+        )
+        return findings
     for line_no, cells in data_rows:
         findings.extend(_validate_row_cells(path, line_no, cells, spec))
     if not findings:
         findings.extend(_check_unique_disjointness(path, spec, data_rows))
+        findings.extend(_check_first_shadowing(path, spec, data_rows))
     return findings
 
 
@@ -468,7 +324,7 @@ def _collect_table_at(
 def check_decision_tables(
     body_lines: Sequence[tuple[int, str]], path: str
 ) -> list[Finding]:
-    """Validate opt-in typed decision-table contracts, row counts, domains, and uniqueness."""
+    """Validate opt-in typed decision-table contracts, domains, uniqueness, and first-match reachability."""
     findings: list[Finding] = []
     pending_header: tuple[int, str] | None = None
     idx = 0
@@ -528,197 +384,4 @@ def check_decision_tables(
                 "immediately followed by a valid Markdown table",
             )
         )
-    return findings
-
-
-def _is_skipped_section(title: str, names: frozenset[str]) -> bool:
-    low = _LEADING_SEC_NUM_RE.sub("", title.strip()).lower()
-    return any(
-        low == sec or low.startswith((f"{sec} ", f"{sec}(", f"{sec}:")) for sec in names
-    )
-
-
-def _is_skipped_placeholder_heading(title: str) -> bool:
-    return _is_skipped_section(title, _SKIP_PLACEHOLDER_SECTIONS)
-
-
-def _is_glossary_heading(title: str) -> bool:
-    low = title.lower()
-    return any(word in low for word in _GLOSSARY_SECTION_WORDS)
-
-
-def extract_accepted_doc_terms(
-    body_lines: Sequence[tuple[int, str]],
-) -> frozenset[str]:
-    """Harvest approved terms from an accepted artifact's comments and glossary sections."""
-    visible_lines, comments = strip_html_comments(body_lines)
-    terms = extract_terms_from_comments(comments, HTML_APPROVED_TERMS_RE)
-    glossary_lines: list[tuple[int, str]] = []
-    in_h2_glossary = False
-    in_h3_glossary = False
-    skip_h2 = False
-    skip_h3 = False
-    for line_no, visible in visible_lines:
-        if (m_sec := _H2_H3_RE.match(visible)) is not None:
-            level, title = len(m_sec.group(1)), m_sec.group(2).strip()
-            skipped = _is_skipped_placeholder_heading(title)
-            is_glos = not skipped and _is_glossary_heading(title)
-            if level == 2:
-                skip_h2, skip_h3 = skipped, False
-                in_h2_glossary, in_h3_glossary = is_glos, False
-            else:
-                skip_h3 = skipped
-                in_h3_glossary = is_glos
-            if level == 2 or skipped or is_glos:
-                continue
-        if not (skip_h2 or skip_h3) and (in_h2_glossary or in_h3_glossary):
-            glossary_lines.append((line_no, visible))
-    terms.update(collect_declared_terms(glossary_lines, allow_plain_csv=False))
-    return frozenset(terms)
-
-
-def check_unapproved_placeholder_labels(
-    body_lines: Sequence[tuple[int, str]],
-    path: str,
-    *,
-    status: str | None,
-    strict_historical: bool = False,
-    approved_terms: frozenset[str] = frozenset(),
-) -> list[Finding]:
-    """Flag casual numbered or lettered placeholder labels lacking governing approval."""
-    if not strict_historical and status != "proposed":
-        return []
-    visible_lines, comments = strip_html_comments(body_lines)
-    merged_approved = approved_terms | extract_terms_from_comments(
-        comments, HTML_APPROVED_TERMS_RE
-    )
-    findings: list[Finding] = []
-    skip_h2 = False
-    skip_h3 = False
-    seen: set[tuple[int, str]] = set()
-    for line_no, visible in visible_lines:
-        if (m_sec := _H2_H3_RE.match(visible)) is not None:
-            level, title = len(m_sec.group(1)), m_sec.group(2).strip()
-            skipped = _is_skipped_placeholder_heading(title)
-            if level == 2:
-                skip_h2, skip_h3 = skipped, False
-            else:
-                skip_h3 = skipped
-        if skip_h2 or skip_h3:
-            continue
-        cleaned = re.sub(r"[ \t]+", " ", INLINE_CODE_RE.sub(" CODE ", visible))
-        cleaned_lower = cleaned.lower()
-        for match in PLACEHOLDER_LABEL_RE.finditer(cleaned):
-            label_norm = norm_term(match.group(0))
-            if (line_no, label_norm) in seen or is_approved_at(
-                cleaned_lower, match.start(), label_norm, merged_approved
-            ):
-                continue
-            seen.add((line_no, label_norm))
-            findings.append(
-                Finding(
-                    path,
-                    line_no,
-                    f"unapproved placeholder label {match.group(0)!r}; use the "
-                    "concrete domain name or cite a governing source via --glossary "
-                    "or '<!-- preflight:approved-terms ...; source=... -->'",
-                )
-            )
-    return findings
-
-
-def check_transient_execution_headings(
-    body_lines: Sequence[tuple[int, str]],
-    path: str,
-    *,
-    status: str | None,
-    strict_historical: bool = False,
-) -> list[Finding]:
-    """Flag one-off migration, cutover, or execution-plan headings in durable specs."""
-    if not strict_historical and status != "proposed":
-        return []
-    visible_lines, _ = strip_html_comments(body_lines)
-    findings: list[Finding] = []
-    skip_h2 = False
-    skip_h3 = False
-    for line_no, visible in visible_lines:
-        if (m_sec := _H2_H3_RE.match(visible)) is not None:
-            level, sec_title = len(m_sec.group(1)), m_sec.group(2).strip()
-            skipped = _is_skipped_section(sec_title, _SKIP_TRANSIENT_ID_SECTIONS)
-            if level == 2:
-                skip_h2, skip_h3 = skipped, False
-            else:
-                skip_h3 = skipped
-        if skip_h2 or skip_h3:
-            continue
-        if (m_head := _at.HEADING_RE.match(visible)) is None:
-            continue
-        title = m_head.group(1).strip()
-        cleaned = _LEADING_SEC_NUM_RE.sub("", title.replace("`", "")).strip()
-        if _TRANSIENT_EXEC_HEADING_RE.search(cleaned):
-            findings.append(
-                Finding(
-                    path,
-                    line_no,
-                    f"heading {title!r} describes a one-off migration, cutover, or "
-                    "execution-plan concern; move current-to-target mappings, cutover "
-                    "steps, and delivery sequencing to an execution plan or pre-code "
-                    "sketch and keep only durable steady-state contracts here",
-                )
-            )
-    return findings
-
-
-def check_transient_delivery_ids(
-    body_lines: Sequence[tuple[int, str]],
-    path: str,
-    *,
-    status: str | None,
-    strict_historical: bool = False,
-    approved_terms: frozenset[str] = frozenset(),
-) -> list[Finding]:
-    """Flag transient plan, PR, sprint, or delivery-unit IDs in durable spec prose."""
-    if not strict_historical and status != "proposed":
-        return []
-    visible_lines, comments = strip_html_comments(body_lines)
-    merged_approved = approved_terms | extract_terms_from_comments(
-        comments, HTML_APPROVED_TERMS_RE
-    )
-    findings: list[Finding] = []
-    skip_h2 = False
-    skip_h3 = False
-    seen: set[tuple[int, str]] = set()
-    for line_no, visible in visible_lines:
-        if (m_sec := _H2_H3_RE.match(visible)) is not None:
-            level, title = len(m_sec.group(1)), m_sec.group(2).strip()
-            skipped = _is_skipped_section(title, _SKIP_TRANSIENT_ID_SECTIONS)
-            if level == 2:
-                skip_h2, skip_h3 = skipped, False
-            else:
-                skip_h3 = skipped
-        if skip_h2 or skip_h3:
-            continue
-        cleaned = re.sub(
-            r"[ \t]+",
-            " ",
-            _MD_LINK_KEEP_LABEL_RE.sub(r"\1", visible.replace("`", "")),
-        )
-        cleaned_lower = cleaned.lower()
-        for match in TRANSIENT_DELIVERY_ID_RE.finditer(cleaned):
-            tok_norm = norm_term(match.group(0))
-            if (line_no, tok_norm) in seen or is_approved_at(
-                cleaned_lower, match.start(), tok_norm, merged_approved
-            ):
-                continue
-            seen.add((line_no, tok_norm))
-            findings.append(
-                Finding(
-                    path,
-                    line_no,
-                    f"transient delivery identifier {match.group(0)!r} in durable "
-                    "document prose; replace plan, PR, sprint, or delivery-unit IDs "
-                    "with durable domain or technical scope (or move historical "
-                    "pointers to ## References)",
-                )
-            )
     return findings

@@ -1,12 +1,12 @@
 # Working principles
 
-Establish what a change must do and how it works using the fewest explanations, decisions, and contracts needed.
+Establish what a change must do and how it works using the fewest cohesive explanations, decisions, and contracts needed. Do not collapse independent concerns into one catch-all artifact.
 
 ## Admission and durable scope
 
 - **Unproven-feasibility freeze.** When capability feasibility is unproven and no passing baseline prototype exists, do not author durable requirements, ADRs, designs, or persistence contracts. Start from a hypothesis and anchored cases, or prove feasibility in scratch first. Exemptions cover user overrides, as-built recovery, experiment sketches, and revisions narrowing clauses that real-data baseline evidence proved infeasible.
 - **Do not over-trigger.** Answer empirical analysis, parameter sizing, or spike-scoping questions from evidence. Do not run a full contract workflow.
-- **Durable-contract admission and two-part split.** Author or revise a durable brief, design, or amendment only when a lasting outcome, business meaning, component boundary, persisted or wire contract, or mixed-version compatibility invariant survives rollout. Route pure refactoring, storage cleanup, path maps, legacy harvests, cutover checklists, and caller rewiring to an execution plan and pre-code sketch. Challenge once on migration-only or rewiring-only requests, then proceed only on user confirmation.
+- **Durable-contract admission and two-part split.** Author or revise a durable artifact or amendment only for an unowned or contradicted outcome, domain meaning, component boundary, persisted or wire contract, or mixed-version invariant. Route encapsulated component internals, one-off migrations, path maps, cutover steps, and caller rewiring to a plan and pre-code sketch. Challenge once on implementation-only, duplicate-owner, or migration-only requests, then proceed only on user confirmation.
 
 ## Meaning and authority
 
@@ -14,13 +14,14 @@ Inspect governing sources and code directly. Resolve conflicts by authority, not
 
 - Keep observed behaviour, intended behaviour, proposals, and accepted commitments distinct. Code, tests, and reviews never grant acceptance.
 - New governing artifacts and substantive changes need human approval or scoped delegation. Keep unapproved work `proposed`.
-- Give each obligation one owner and link instead of copying. Requirements own outcomes, domain models own meaning, ADRs own architectural choices, designs and APIs own technical behaviour, and plans own delivery and proof.
-- Keep durable documents valid after chats and plans archive. Translate rollout labels into durable scope, let YAML front matter own lifecycle metadata, state exclusions once, and omit out-of-scope mechanics without disclaimers.
+- Give each obligation one governing owner and link instead of mirroring. Requirements own outcomes, domain models own meaning, ADRs own architectural choices, designs and APIs own cross-boundary contracts, and plans own delivery and proof.
+- Keep durable documents valid after plans archive. Resolve contradicted clauses directly instead of promising deferred amendments. Translate rollout labels into durable scope, keep lifecycle metadata in YAML, state exclusions once, and omit out-of-scope mechanics.
 - Never invent defaults, thresholds, business decisions, or acceptance evidence.
+- External sources govern only within adopted version and scope. Unverified model knowledge stays an explicit assumption, never evidence.
 
 ## Writing skills
 
-Follow [writing guidance](writing.md). Write prose, diagram labels, table headers, and lead-ins in short active sentences. Define terms on first use. Avoid stacked noun strings, invented jargon, and personified tables, dates, or components. Preserve exact domain terms, IDs, authority, and evidence limits without 40-word sentences. Keep space indentation in YAML and lists. Preserve colon or dash glossary delimiters and exact typed decision-table headers. Finish prose polishing before freezing diagrams and running checkers.
+Follow [writing guidance](writing.md). Write prose, diagram labels, table headers, and lead-ins in short active sentences. Define terms on first use. Avoid stacked noun strings, invented jargon, and personified tables, dates, or components. Preserve exact domain terms, IDs, authority, and evidence limits. Keep prose sentences outside Markdown tables, code signatures, and YAML or JSON literals at or under 40 words across drafts and post-review fix edits. Split added qualifiers or exception riders into separate short active sentences. Keep space indentation in YAML and lists. Preserve exact typed decision-table headers. Finish prose polishing before freezing diagrams and running checkers.
 
 ## Useful explanations
 
@@ -32,7 +33,7 @@ For each material unresolved finding, state uncertainty, evidence, affected work
 
 ## Investigate disputed premises
 
-For a consequential disputed factual premise, inspect permitted read-only sources for discriminating evidence. No specific research provider is required. Never install tools or disclose private evidence to fill a gap. Keep unsupported claims unresolved and name dependent conclusions.
+For a consequential disputed factual premise, inspect permitted read-only sources for discriminating evidence. Keep unsupported claims unresolved and name dependent conclusions.
 
 ## Upstream changes and return checks
 

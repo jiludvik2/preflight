@@ -10,7 +10,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,7 +39,6 @@ from _artifact_types import (  # noqa: E402
 )
 from _preflight_io import (  # noqa: E402
     IoError,
-    extract_glossary_terms,
     iter_markdown_outside_fences,
     read_stdin_text,
 )
@@ -49,10 +48,23 @@ _SUPERSEDED_OPT = frozenset({"superseded_by", "supersession_reason"})
 _REV_PAIR = frozenset({"based_on_revision", "based_on_ref"})
 _ACC_REQ = frozenset({"accepted_on", "acceptance_ref"})
 _AMEND_REQ = frozenset({"id", "design_id", "affected_scopes", *_REV_PAIR})
-_LIST_ONLY = frozenset({"contract_paths", "affected_scopes"})
+_LIST_ONLY = frozenset(
+    {"contract_paths", "affected_scopes", "open_questions", "premises"}
+)
 _STR_OR_LIST = frozenset({"supersedes", "superseded_by"})
 _POS_INTS = frozenset({"revision", "based_on_revision", "incorporated_revision"})
-_DURABLE_BODY_TYPES = _at.ALLOWED_TYPES - {"roadmap"}
+_EXTRA_KEY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+
+
+def _parse_extra_keys(raw: Collection[str] | None) -> frozenset[str]:
+    if not raw:
+        return frozenset()
+    keys: set[str] = set()
+    for key in raw:
+        if not _EXTRA_KEY_RE.fullmatch(key):
+            raise InputError(f"invalid --extra-key {key!r}")
+        keys.add(key)
+    return frozenset(keys)
 
 
 def _policy_for(
@@ -63,10 +75,16 @@ def _policy_for(
             "contract_paths",
             "revision",
             "supersedes",
+            "premises",
+            "recommended_by",
             *_SUPERSEDED_OPT,
         }
         if status in ("proposed", "rejected"):
-            return _COMMON | _AMEND_REQ, _COMMON | _AMEND_REQ, base
+            return (
+                _COMMON | _AMEND_REQ,
+                _COMMON | _AMEND_REQ | {"open_questions"},
+                base,
+            )
         if status == "incorporated":
             req = _COMMON | _AMEND_REQ | {"incorporated_revision"} | _ACC_REQ
             return req, req, base
@@ -82,15 +100,24 @@ def _policy_for(
         {"design_id", "affected_scopes"}
         | (frozenset() if is_api else {"contract_paths"})
         | ({"id"} if no_id else set())
-        | ({"revision", *_REV_PAIR} if is_adr else set())
+        | ({"revision", *_REV_PAIR} if is_adr else {"recommended_by"})
     )
     allowed = _at.KNOWN_KEYS - disallowed
+    rec_opt = {"recommended_by"} if is_adr else set()
     if status == "proposed":
-        opt = {"supersedes"} if is_adr else _REV_PAIR | {"supersedes"}
+        opt = (
+            {"supersedes", "open_questions", "premises"}
+            | rec_opt
+            | (frozenset() if is_adr else _REV_PAIR)
+        )
         return base_req, base_req | opt, allowed
     if status in ("accepted", "superseded"):
         req = base_req | _ACC_REQ | (frozenset() if is_adr else {"revision"})
-        opt = {"supersedes"} | (_SUPERSEDED_OPT if status == "superseded" else set())
+        opt = (
+            {"supersedes", "premises"}
+            | rec_opt
+            | (_SUPERSEDED_OPT if status == "superseded" else set())
+        )
         return req, req | opt, allowed
     return base_req, allowed, allowed
 
@@ -229,6 +256,15 @@ class _Validator:
         for item in field_obj.items:
             self._check_sc(item, field_obj.key)
 
+    def _check_premises_list(self, field_obj: ParsedField) -> None:
+        self._check_list(field_obj)
+        for item in field_obj.items or ():
+            if _at.ID_PATTERNS["design-amendment"].fullmatch(item.value):
+                self.err(
+                    item.line,
+                    f"frontmatter field 'premises' entry {item.value!r} cannot reference a historical design-amendment",
+                )
+
     def _check_field(self, key: str, doc_type: str) -> None:
         field_obj = self.fm.fields[key]
         if key == "id":
@@ -246,6 +282,8 @@ class _Validator:
             self._check_design_id(field_obj)
         elif key == "accepted_on":
             self._check_date(field_obj)
+        elif key == "premises":
+            self._check_premises_list(field_obj)
         elif key in _POS_INTS:
             if (scalar := self._req_sc(field_obj)) is not None and (
                 not scalar.is_int or int(scalar.value) < 1
@@ -299,10 +337,15 @@ class _Validator:
                     f"field 'incorporated_revision' ({i.scalar.value}) must exceed 'based_on_revision' ({b.scalar.value})",
                 )
 
-    def validate(self, *, allow_extra_keys: bool) -> tuple[str | None, str | None]:
+    def validate(
+        self,
+        *,
+        allow_extra_keys: bool,
+        extra_keys: frozenset[str] = frozenset(),
+    ) -> tuple[str | None, str | None]:
         present = set(self.fm.fields) | set(self.fm.invalid_keys)
         if not allow_extra_keys:
-            for k in sorted(present - _at.KNOWN_KEYS):
+            for k in sorted(present - _at.KNOWN_KEYS - extra_keys):
                 self.err(self._line(k), f"unknown frontmatter key {k!r}")
         doc_type, type_ok, status, status_ok = self._check_type_status()
         if not type_ok or doc_type is None:
@@ -427,6 +470,7 @@ def _extract_cross_doc(
         ("supersedes", True),
         ("superseded_by", True),
         ("contract_paths", False),
+        ("premises", False),
     ):
         if (fo := fields.get(k)) is not None:
             if fo.items is not None:
@@ -451,80 +495,31 @@ def _extract_cross_doc(
         revision=_parse_pos_int_field(fields, "revision"),
         based_on_revision=_parse_pos_int_field(fields, "based_on_revision"),
         incorporated_revision=_parse_pos_int_field(fields, "incorporated_revision"),
+        premises=ls["premises"][0] if "premises" in ls else (),
     )
 
 
 @dataclass(frozen=True)
 class _AnalyzeOpts:
     allow_extra_keys: bool = False
+    extra_keys: frozenset[str] = frozenset()
     include_cross_doc: bool = False
     allow_untyped_markdown: bool = False
-    strict_historical: bool = False
-    approved_terms: frozenset[str] = frozenset()
-    defer_placeholder_check: bool = False
-
-
-@dataclass(frozen=True)
-class _BodyContext:
-    path: str
-    doc_type: str | None
-    doc_id: str | None
-    status: str | None
-    strict_historical: bool
-    approved_terms: frozenset[str] = frozenset()
-    defer_placeholder_check: bool = False
 
 
 def _run_body_checks(
     body_lines: Sequence[tuple[int, str]],
-    ctx: _BodyContext,
+    path: str,
+    doc_type: str | None,
 ) -> tuple[dict[str, int], list[Finding]]:
     findings: list[Finding] = []
     defined_reqs: dict[str, int] = {}
-    if ctx.doc_type == "adr":
-        findings.extend(_check_adr_headings(body_lines, ctx.path))
-        findings.extend(
-            _ab.check_adr_body(
-                body_lines,
-                ctx.path,
-                doc_id=ctx.doc_id,
-                status=ctx.status,
-                strict_historical=ctx.strict_historical,
-            )
-        )
-    elif ctx.doc_type == "requirements":
-        defined_reqs, req_findings = _scan_reqs(body_lines, ctx.path)
+    if doc_type == "adr":
+        findings.extend(_check_adr_headings(body_lines, path))
+    elif doc_type == "requirements":
+        defined_reqs, req_findings = _scan_reqs(body_lines, path)
         findings.extend(req_findings)
-    if ctx.doc_type in _DURABLE_BODY_TYPES:
-        findings.extend(
-            _ab.check_transient_execution_headings(
-                body_lines,
-                ctx.path,
-                status=ctx.status,
-                strict_historical=ctx.strict_historical,
-            )
-        )
-    if not ctx.defer_placeholder_check:
-        findings.extend(
-            _ab.check_unapproved_placeholder_labels(
-                body_lines,
-                ctx.path,
-                status=ctx.status,
-                strict_historical=ctx.strict_historical,
-                approved_terms=ctx.approved_terms,
-            )
-        )
-        if ctx.doc_type in _DURABLE_BODY_TYPES:
-            findings.extend(
-                _ab.check_transient_delivery_ids(
-                    body_lines,
-                    ctx.path,
-                    status=ctx.status,
-                    strict_historical=ctx.strict_historical,
-                    approved_terms=ctx.approved_terms,
-                )
-            )
-    findings.extend(_ab.check_decision_tables(body_lines, ctx.path))
+    findings.extend(_ab.check_decision_tables(body_lines, path))
     return defined_reqs, findings
 
 
@@ -545,24 +540,16 @@ def _analyze_text(
     if not fm.ok:
         return FileReport(path_str, None, None, fm.findings), None
     v = _Validator(path_str, fm)
-    doc_type, status = v.validate(allow_extra_keys=cfg.allow_extra_keys)
+    doc_type, status = v.validate(
+        allow_extra_keys=cfg.allow_extra_keys,
+        extra_keys=cfg.extra_keys,
+    )
     findings = [*fm.findings, *v.findings]
     offset = fm.body_start_line - 1
     body_lines = [
         (r + offset, ln) for r, ln in iter_markdown_outside_fences(fm.body_text)
     ]
-    id_field = fm.fields.get("id")
-    doc_id = id_field.scalar.value if id_field and id_field.scalar else None
-    ctx = _BodyContext(
-        path_str,
-        doc_type,
-        doc_id,
-        status,
-        cfg.strict_historical,
-        cfg.approved_terms,
-        cfg.defer_placeholder_check,
-    )
-    defined_reqs, body_findings = _run_body_checks(body_lines, ctx)
+    defined_reqs, body_findings = _run_body_checks(body_lines, path_str, doc_type)
     findings.extend(body_findings)
     report = FileReport(path_str, doc_type, status, tuple(findings))
     cross = (
@@ -579,13 +566,13 @@ def check_text(
     *,
     allow_extra_keys: bool = False,
     allow_untyped_markdown: bool = False,
-    strict_historical: bool = False,
+    extra_keys: Collection[str] = (),
 ) -> FileReport:
     """Validate Preflight artifact Markdown content and return a FileReport."""
     opts = _AnalyzeOpts(
         allow_extra_keys=allow_extra_keys,
+        extra_keys=_parse_extra_keys(extra_keys),
         allow_untyped_markdown=allow_untyped_markdown,
-        strict_historical=strict_historical,
     )
     return _analyze_text(text, path=path, opts=opts)[0]
 
@@ -595,24 +582,15 @@ def check_file(
     *,
     allow_extra_keys: bool = False,
     allow_untyped_markdown: bool = False,
-    strict_historical: bool = False,
-    approved_terms: frozenset[str] = frozenset(),
+    extra_keys: Collection[str] = (),
 ) -> FileReport:
     """Read and validate one regular UTF-8 artifact file."""
     opts = _AnalyzeOpts(
         allow_extra_keys=allow_extra_keys,
+        extra_keys=_parse_extra_keys(extra_keys),
         allow_untyped_markdown=allow_untyped_markdown,
-        strict_historical=strict_historical,
-        approved_terms=approved_terms,
     )
     return _analyze_text(read_regular_text(path), path=str(path), opts=opts)[0]
-
-
-def _load_glossary_terms(paths: Sequence[Path]) -> frozenset[str]:
-    terms: set[str] = set()
-    for path in paths:
-        terms.update(extract_glossary_terms(read_regular_text(path)))
-    return frozenset(terms)
 
 
 @dataclass
@@ -621,10 +599,6 @@ class _ScanCollector:
     reports: list[FileReport] = field(default_factory=list)
     cross_docs: list[CrossArtifactDoc] = field(default_factory=list)
     seen: set[Path] = field(default_factory=set)
-    body_records: list[tuple[int, str | None, tuple[tuple[int, str], ...]]] = field(
-        default_factory=list
-    )
-    accepted_terms: set[str] = field(default_factory=set)
 
     def add(self, path: Path, *, skip_without_frontmatter: bool) -> None:
         text = read_regular_text(path)
@@ -643,47 +617,9 @@ class _ScanCollector:
             opts=self.opts,
             resolved_path=resolved,
         )
-        idx = len(self.reports)
         self.reports.append(report)
         if cross is not None:
             self.cross_docs.append(cross)
-            if self.opts.defer_placeholder_check and report.doc_type is not None:
-                self.body_records.append((idx, report.status, cross.body_lines))
-                if report.status == "accepted":
-                    self.accepted_terms.update(
-                        _ab.extract_accepted_doc_terms(cross.body_lines)
-                    )
-
-    def finalize_deferred_placeholders(self) -> None:
-        if not self.opts.defer_placeholder_check:
-            return
-        merged = self.opts.approved_terms | frozenset(self.accepted_terms)
-        for idx, status, body_lines in self.body_records:
-            rep = self.reports[idx]
-            extra = _ab.check_unapproved_placeholder_labels(
-                body_lines,
-                rep.path,
-                status=status,
-                strict_historical=self.opts.strict_historical,
-                approved_terms=merged,
-            )
-            if rep.doc_type in _DURABLE_BODY_TYPES:
-                extra.extend(
-                    _ab.check_transient_delivery_ids(
-                        body_lines,
-                        rep.path,
-                        status=status,
-                        strict_historical=self.opts.strict_historical,
-                        approved_terms=merged,
-                    )
-                )
-            if extra:
-                self.reports[idx] = FileReport(
-                    rep.path,
-                    rep.doc_type,
-                    rep.status,
-                    (*rep.findings, *extra),
-                )
 
     def walk_dir(self, root_dir: Path) -> None:
         for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=False):
@@ -710,7 +646,6 @@ def _collect_cross_check_inputs(
             collector.walk_dir(path)
         else:
             collector.add(path, skip_without_frontmatter=False)
-    collector.finalize_deferred_placeholders()
     return collector.reports, collector.cross_docs
 
 
@@ -777,8 +712,7 @@ def _check_single_cli_inputs(
                     p,
                     allow_extra_keys=opts.allow_extra_keys,
                     allow_untyped_markdown=opts.allow_untyped_markdown,
-                    strict_historical=opts.strict_historical,
-                    approved_terms=opts.approved_terms,
+                    extra_keys=opts.extra_keys,
                 )
             )
     return reports
@@ -796,26 +730,22 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-extra-keys", action="store_true", help="allow unknown frontmatter keys"
     )
     parser.add_argument(
+        "--extra-key",
+        dest="extra_keys",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="allow one repository-specific frontmatter key (repeatable)",
+    )
+    parser.add_argument(
         "--allow-untyped-markdown",
         action="store_true",
         help="allow Markdown files without YAML frontmatter (validating only typed decision-table blocks)",
     )
     parser.add_argument(
-        "--strict-historical",
-        action="store_true",
-        help="enforce ADR body purity, placeholder-label, and durable-scope lints on accepted, incorporated, and superseded docs as well",
-    )
-    parser.add_argument(
         "--cross-check",
         action="store_true",
         help="run cross-artifact and repo-grounding checks",
-    )
-    parser.add_argument(
-        "--glossary",
-        action="append",
-        type=Path,
-        default=[],
-        help="governing glossary or dictionary file supplying approved domain terms",
     )
     parser.add_argument(
         "--repo-root",
@@ -832,17 +762,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        extra_keys = _parse_extra_keys(args.extra_keys)
         if args.repo_root is not None:
             _validate_repo_root(args.repo_root)
-        approved_terms = _load_glossary_terms(args.glossary)
         if args.cross_check:
             opts = _AnalyzeOpts(
                 allow_extra_keys=args.allow_extra_keys,
+                extra_keys=extra_keys,
                 include_cross_doc=True,
                 allow_untyped_markdown=args.allow_untyped_markdown,
-                strict_historical=args.strict_historical,
-                approved_terms=approved_terms,
-                defer_placeholder_check=True,
             )
             reports, cross_docs = _collect_cross_check_inputs(args.paths, opts=opts)
             cross_findings: list[Finding] | None = check_cross_artifacts(
@@ -851,9 +779,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             opts = _AnalyzeOpts(
                 allow_extra_keys=args.allow_extra_keys,
+                extra_keys=extra_keys,
                 allow_untyped_markdown=args.allow_untyped_markdown,
-                strict_historical=args.strict_historical,
-                approved_terms=approved_terms,
             )
             reports = _check_single_cli_inputs(args.paths, opts=opts)
             cross_findings = None

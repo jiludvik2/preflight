@@ -17,31 +17,79 @@ ENFORCEMENT_MATRIX: dict[str, tuple[tuple[str, str], ...]] = {
         ("modelling-consistency-cases.md", "native external grain"),
     ),
     "P1-1_adr_atomicity_and_decision_purity": (
-        ("test_check_artifact.py", "test_adr_decision_purity_and_historical_gating"),
-        ("test_check_artifact.py", "test_adr_multi_decision_and_alternatives_minimum"),
+        (
+            "test_check_artifact.py",
+            "test_adr_headings_missing_extra_duplicate_and_out_of_order",
+        ),
+        (
+            "test_check_artifact.py",
+            "test_premises_and_recommended_by_frontmatter_policies",
+        ),
+        (
+            "test_check_artifact_cross.py",
+            "test_premises_unconfirmed_stale_cycles_amendments_and_draft_overlay",
+        ),
+        ("independent-review-cases.md", "multi-decision bundling"),
         ("modelling-consistency-cases.md", "ADR decomposition"),
     ),
     "P1-2_source_input_provenance": (("independent-review-cases.md", "source field"),),
     "P1-3_incident_overfitting": (("requirements-review-cases.md", "non-normative"),),
     "P1-4_migration_or_plan_as_durable_design": (
         (
-            "test_durable_scope.py",
-            "test_transient_execution_headings_catch_incidents_and_allow_steady_state",
+            "test_check_artifact.py",
+            "test_design_amendment_cross_check_targets",
         ),
-        (
-            "test_durable_scope.py",
-            "test_transient_delivery_ids_and_section_skips",
-        ),
-        (
-            "test_durable_scope.py",
-            "test_design_amendment_checks_and_cross_check_glossary",
-        ),
-        ("test_check_artifact.py", "test_design_amendment_cross_check_targets"),
         ("modelling-consistency-cases.md", "durable-contract two-part split"),
         ("independent-review-cases.md", "caller rewiring"),
     ),
+    "P1-5_ungrounded_domain_acquisition_and_provenance": (
+        (
+            "test_check_artifact.py",
+            "test_open_questions_frontmatter_lifecycle_and_coverage_isolation",
+        ),
+        ("modelling-consistency-cases.md", "negative coverage limits"),
+        ("modelling-consistency-cases.md", "skip the"),
+        ("independent-review-cases.md", "open_questions"),
+    ),
+    "P1-6_implementation_detail_and_companion_amendments": (
+        ("independent-review-cases.md", "companion amendments"),
+        ("independent-review-cases.md", "change-invariance"),
+        ("modelling-consistency-cases.md", "change-invariance"),
+        ("modelling-consistency-cases.md", "companion amendments"),
+    ),
+    "P1-7_model_fidelity_and_topology_hygiene": (
+        (
+            "test_check_mermaid.py",
+            "test_c4_context_birel_check_and_cross_domain_near_misses",
+        ),
+        ("modelling-consistency-cases.md", "competency queries"),
+        ("modelling-consistency-cases.md", "discretionary"),
+        ("modelling-consistency-cases.md", "data-visibility scope"),
+        ("modelling-consistency-cases.md", "message-bus hub"),
+        ("modelling-consistency-cases.md", "cylinders"),
+        ("modelling-consistency-cases.md", "reversed data-flow read arrows"),
+        ("modelling-consistency-cases.md", "store-paradigm fit"),
+        ("modelling-consistency-cases.md", "authoritative transactional state"),
+        ("modelling-consistency-cases.md", "exact identifier parity"),
+        ("independent-review-cases.md", "overlap evasion"),
+        ("independent-review-cases.md", "illustrative overviews"),
+        ("independent-review-cases.md", "local workarounds"),
+        ("independent-review-cases.md", "cylinders"),
+        ("independent-review-cases.md", "reversed data-flow read arrows"),
+    ),
+    "P1-8_god_designs_and_catalogue_seams": (
+        ("modelling-consistency-cases.md", "split triggers"),
+        ("modelling-consistency-cases.md", "ownership partition matrix"),
+        ("independent-review-cases.md", "split triggers"),
+        ("independent-review-cases.md", "cross-seam pass"),
+        ("independent-review-cases.md", "dropped delegation"),
+        ("independent-review-cases.md", "40-word"),
+    ),
+    "P1-9_arch_technology_authority_drift": (
+        ("modelling-consistency-cases.md", "Technology authority table"),
+        ("modelling-consistency-cases.md", "ADR index"),
+    ),
     "P2-1_opaque_id_in_workflows_and_prose": (
-        ("test_check_mermaid.py", "test_opaque_id_in_workflow_and_rfc_exemption"),
         ("independent-review-cases.md", "opaque internal codes"),
     ),
     "P2-2_underspecified_or_trivial_decision_tables": (
@@ -49,30 +97,14 @@ ENFORCEMENT_MATRIX: dict[str, tuple[tuple[str, str], ...]] = {
             "test_check_artifact.py",
             "test_typed_decision_table_contract_and_untyped_markdown",
         ),
+        (
+            "test_check_artifact.py",
+            "test_first_hit_policy_shadowing_and_literal_any_enum",
+        ),
         ("modelling-consistency-cases.md", "disjunct binary rules"),
         ("independent-review-cases.md", "disjunct binary rules"),
     ),
     "P2-3_unapproved_abstract_labels_and_shorthand": (
-        (
-            "test_placeholder_labels.py",
-            "test_unapproved_placeholder_labels_and_approved_term_paths",
-        ),
-        (
-            "test_placeholder_labels.py",
-            "test_glossary_cli_and_cross_check_isolation",
-        ),
-        (
-            "test_placeholder_labels.py",
-            "test_placeholder_edge_cases_prefix_headings_comments_and_zero",
-        ),
-        (
-            "test_placeholder_labels.py",
-            "test_h3_as_built_exemption_and_accepted_glossary_isolation",
-        ),
-        (
-            "test_check_mermaid.py",
-            "test_placeholder_labels_in_mermaid_workflows_and_approved_terms",
-        ),
         ("independent-review-cases.md", "approved abstract terms"),
     ),
     "P3-1_cold_reader_diagrams_tables_and_leadins": (

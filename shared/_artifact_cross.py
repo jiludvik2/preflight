@@ -7,6 +7,7 @@ import posixpath
 import stat
 import subprocess
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 import _artifact_types as _at
@@ -80,8 +81,8 @@ def _adjacent_draft_pair(
     if first.doc_type != second.doc_type or first.doc_type == "adr":
         return None
     for base, draft in ((first, second), (second, first)):
-        base_p = base.resolved_path or Path(base.path)
-        draft_p = draft.resolved_path or Path(draft.path)
+        base_p = base.resolved_path or Path(_norm_posix(base.path))
+        draft_p = draft.resolved_path or Path(_norm_posix(draft.path))
         if (
             base.status == "accepted"
             and base.revision is not None
@@ -176,13 +177,36 @@ def _check_supersession_symmetry(
 
 
 def _canon_cycle(
-    docs: Sequence[CrossArtifactDoc], core: Sequence[int]
+    docs: Sequence[CrossArtifactDoc],
+    core: Sequence[int],
+    labels: Sequence[str],
 ) -> tuple[int, ...]:
     pos = min(
         range(len(core)),
-        key=lambda p: (_label(docs[core[p]]), docs[core[p]].path, core[p]),
+        key=lambda p: (labels[core[p]], docs[core[p]].path, core[p]),
     )
     return (*core[pos:], *core[:pos], core[pos])
+
+
+def _prefer_non_draft(
+    docs: Sequence[CrossArtifactDoc], indices: Sequence[int]
+) -> tuple[int, ...]:
+    non_draft = tuple(
+        i
+        for i in indices
+        if not (docs[i].resolved_path or Path(docs[i].path)).name.endswith(".draft.md")
+    )
+    return non_draft if non_draft else tuple(indices)
+
+
+@dataclass(frozen=True)
+class _CycleCtx:
+    stack: list[int]
+    seen: set[tuple[str, ...]]
+    findings: list[Finding]
+    field_keys: tuple[str, ...]
+    message_prefix: str
+    labels: tuple[str, ...]
 
 
 def _dfs_cycles(
@@ -190,32 +214,50 @@ def _dfs_cycles(
     docs: Sequence[CrossArtifactDoc],
     graph: dict[int, list[int]],
     state: dict[int, int],
-    ctx: tuple[list[int], set[tuple[int, ...]], list[Finding]],
+    ctx: _CycleCtx,
 ) -> None:
-    stack, seen, findings = ctx
     state[node] = 1
-    stack.append(node)
+    ctx.stack.append(node)
     for nxt in graph[node]:
         st = state.get(nxt, 0)
         if st == 1:
-            canon = _canon_cycle(docs, stack[stack.index(nxt) :])
-            if canon not in seen:
-                seen.add(canon)
+            canon = _canon_cycle(docs, ctx.stack[ctx.stack.index(nxt) :], ctx.labels)
+            key = tuple(ctx.labels[i] for i in canon)
+            if key not in ctx.seen:
+                ctx.seen.add(key)
                 sd = docs[canon[0]]
-                ln = sd.field_lines.get("supersedes") or sd.field_lines.get(
-                    "superseded_by"
+                ln = next(
+                    (sd.field_lines[k] for k in ctx.field_keys if k in sd.field_lines),
+                    None,
                 )
-                findings.append(
+                ctx.findings.append(
                     Finding(
                         sd.path,
                         ln,
-                        f"supersession cycle detected: {' -> '.join(_label(docs[i]) for i in canon)}",
+                        f"{ctx.message_prefix}: {' -> '.join(key)}",
                     )
                 )
         elif st == 0:
             _dfs_cycles(nxt, docs, graph, state, ctx)
-    stack.pop()
+    ctx.stack.pop()
     state[node] = 2
+
+
+def _run_cycle_pass(
+    docs: Sequence[CrossArtifactDoc],
+    graph: dict[int, list[int]],
+    ctx: _CycleCtx,
+) -> list[Finding]:
+    order = sorted(graph, key=lambda i: (ctx.labels[i], docs[i].path, i))
+    rank = {idx: pos for pos, idx in enumerate(order)}
+    sorted_graph = {u: sorted(nbrs, key=rank.__getitem__) for u, nbrs in graph.items()}
+    state: dict[int, int] = {}
+    ctx.stack.clear()
+    start_len = len(ctx.findings)
+    for node in order:
+        if state.get(node, 0) == 0:
+            _dfs_cycles(node, docs, sorted_graph, state, ctx)
+    return ctx.findings[start_len:]
 
 
 def _check_supersession_cycles(
@@ -230,16 +272,16 @@ def _check_supersession_cycles(
         for b_idx in replacers:
             if a_idx not in graph[b_idx]:
                 graph[b_idx].append(a_idx)
-    order = sorted(range(len(docs)), key=lambda i: (_label(docs[i]), docs[i].path, i))
-    rank = {idx: pos for pos, idx in enumerate(order)}
-    for nbrs in graph.values():
-        nbrs.sort(key=rank.__getitem__)
-    state: dict[int, int] = {}
-    ctx: tuple[list[int], set[tuple[int, ...]], list[Finding]] = ([], set(), [])
-    for node in order:
-        if state.get(node, 0) == 0:
-            _dfs_cycles(node, docs, graph, state, ctx)
-    return ctx[2]
+    labels = tuple(_label(d) for d in docs)
+    ctx = _CycleCtx(
+        [],
+        set(),
+        [],
+        ("supersedes", "superseded_by"),
+        "supersession cycle detected",
+        labels,
+    )
+    return _run_cycle_pass(docs, graph, ctx)
 
 
 def _check_stale_superseded_refs(
@@ -277,20 +319,39 @@ def _check_stale_superseded_refs(
     return findings
 
 
-def _adjacent_draft_peer_map(docs: Sequence[CrossArtifactDoc]) -> dict[int, int]:
-    groups: dict[str, list[int]] = {}
+def _draft_group_key(doc: CrossArtifactDoc) -> tuple[str, ...] | None:
+    if doc.doc_id is not None:
+        return ("id", doc.doc_id)
+    if doc.doc_type in _at.NO_ID_TYPES:
+        p = doc.resolved_path or Path(_norm_posix(doc.path))
+        if p.name.endswith(".draft.md"):
+            stem = p.name.removesuffix(".draft.md")
+        elif p.suffix == ".md":
+            stem = p.stem
+        else:
+            return None
+        return ("path", str(doc.doc_type), str(p.parent), stem)
+    return None
+
+
+def _draft_to_base_map(docs: Sequence[CrossArtifactDoc]) -> dict[int, int]:
+    groups: dict[tuple[str, ...], list[int]] = {}
     for idx, doc in enumerate(docs):
-        if doc.doc_id is not None:
-            groups.setdefault(doc.doc_id, []).append(idx)
-    peers: dict[int, int] = {}
+        if (key := _draft_group_key(doc)) is not None:
+            groups.setdefault(key, []).append(idx)
+    mapping: dict[int, int] = {}
     for idxs in groups.values():
-        if (
-            len(idxs) == 2
-            and _adjacent_draft_pair(docs[idxs[0]], docs[idxs[1]]) is not None
-        ):
-            peers[idxs[0]] = idxs[1]
-            peers[idxs[1]] = idxs[0]
-    return peers
+        if len(idxs) != 2:
+            continue
+        pair = _adjacent_draft_pair(docs[idxs[0]], docs[idxs[1]])
+        if pair is None:
+            continue
+        _, draft = pair
+        if docs[idxs[0]] is draft:
+            mapping[idxs[0]] = idxs[1]
+        else:
+            mapping[idxs[1]] = idxs[0]
+    return mapping
 
 
 def _check_requirement_coverage(
@@ -525,18 +586,138 @@ def _check_design_amendment_targets(
             continue
         line = doc.field_lines.get("design_id")
         target_indices = _resolve_ref(doc.design_id, root, by_key, by_resolved)
-        non_draft = [
-            i
-            for i in target_indices
-            if not (docs[i].resolved_path or Path(docs[i].path)).name.endswith(
-                ".draft.md"
-            )
-        ]
-        selected = non_draft if non_draft else target_indices
+        selected = _prefer_non_draft(docs, target_indices)
         for target_idx in selected:
             finding = _check_design_amendment_target_status(doc, docs[target_idx], line)
             if finding is not None:
                 findings.append(finding)
+    return findings
+
+
+def _evaluate_premise_target(
+    doc_idx: int,
+    target_idx: int,
+    ref: str,
+    docs: Sequence[CrossArtifactDoc],
+    adjacent_peers: dict[int, int],
+) -> tuple[Finding | None, bool]:
+    doc, target = docs[doc_idx], docs[target_idx]
+    line = doc.field_lines.get("premises")
+    if target_idx == doc_idx or adjacent_peers.get(doc_idx) == target_idx:
+        return (
+            Finding(
+                doc.path,
+                line,
+                f"self-premise detected: {_label(doc)} lists itself ({ref!r}) in 'premises'",
+            ),
+            False,
+        )
+    if target.doc_type == "design-amendment":
+        return (
+            Finding(
+                doc.path,
+                line,
+                f"non-governing premise {_label(target)!r}: design-amendment cannot be listed in 'premises'",
+            ),
+            False,
+        )
+    if doc.status == "accepted" and target.status == "proposed":
+        return (
+            Finding(
+                doc.path,
+                line,
+                f"unconfirmed premise {_label(target)!r}: accepted {_label(doc)} cannot depend on proposed {_label(target)}",
+            ),
+            True,
+        )
+    if target.status == "superseded":
+        return (
+            Finding(
+                doc.path,
+                line,
+                f"stale premise {_label(target)!r}: {doc.status} {_label(doc)} lists superseded {_label(target)} in 'premises'",
+            ),
+            False,
+        )
+    return None, target.status in {"proposed", "accepted"}
+
+
+def _check_premise_cycles(
+    docs: Sequence[CrossArtifactDoc],
+    edges: dict[int, list[int]],
+    draft_to_base: dict[int, int],
+) -> list[Finding]:
+    active = {
+        i
+        for i, d in enumerate(docs)
+        if d.doc_type != "design-amendment" and d.status in {"proposed", "accepted"}
+    }
+    base_nodes = {i for i in active if i not in draft_to_base}
+    base_graph = {
+        u: [v for v in edges.get(u, ()) if v in base_nodes and v != u]
+        for u in base_nodes
+    }
+    labels = tuple(_label(docs[draft_to_base.get(i, i)]) for i in range(len(docs)))
+    ctx = _CycleCtx([], set(), [], ("premises",), "premise cycle detected", labels)
+    findings = _run_cycle_pass(docs, base_graph, ctx)
+    if draft_to_base:
+        base_to_draft = {b: d for d, b in draft_to_base.items()}
+        overlay_nodes = {i for i in active if i not in base_to_draft}
+        overlay_graph = {
+            u: list(
+                dict.fromkeys(
+                    v_eff
+                    for v in edges.get(u, ())
+                    if (v_eff := base_to_draft.get(v, v)) in overlay_nodes
+                    and v_eff != u
+                )
+            )
+            for u in overlay_nodes
+        }
+        findings.extend(_run_cycle_pass(docs, overlay_graph, ctx))
+    return findings
+
+
+def _check_premises(
+    docs: Sequence[CrossArtifactDoc],
+    root: Path | None,
+    by_key: dict[str, list[int]],
+    by_resolved: dict[Path, list[int]],
+    draft_to_base: dict[int, int],
+) -> list[Finding]:
+    adjacent_peers = {
+        idx: peer
+        for draft_idx, base_idx in draft_to_base.items()
+        for idx, peer in ((draft_idx, base_idx), (base_idx, draft_idx))
+    }
+    findings: list[Finding] = []
+    edges: dict[int, list[int]] = {}
+    for doc_idx, doc in enumerate(docs):
+        if (
+            doc.doc_type == "design-amendment"
+            or doc.status not in {"proposed", "accepted"}
+            or not doc.premises
+        ):
+            continue
+        seen_targets: set[int] = set()
+        doc_edges: list[int] = []
+        for ref in doc.premises:
+            selected = _prefer_non_draft(
+                docs, _resolve_ref(ref, root, by_key, by_resolved)
+            )
+            for target_idx in selected:
+                if target_idx in seen_targets:
+                    continue
+                seen_targets.add(target_idx)
+                finding, add_edge = _evaluate_premise_target(
+                    doc_idx, target_idx, ref, docs, adjacent_peers
+                )
+                if finding is not None:
+                    findings.append(finding)
+                if add_edge:
+                    doc_edges.append(target_idx)
+        edges[doc_idx] = doc_edges
+    findings.extend(_check_premise_cycles(docs, edges, draft_to_base))
     return findings
 
 
@@ -572,12 +753,18 @@ def check_cross_artifacts(
     superseded_by = _resolve_edges(
         [d.superseded_by for d in docs], root, by_key, by_resolved
     )
-    adjacent_peers = _adjacent_draft_peer_map(docs)
+    draft_to_base = _draft_to_base_map(docs)
+    adjacent_peers = {
+        idx: peer
+        for draft_idx, base_idx in draft_to_base.items()
+        for idx, peer in ((draft_idx, base_idx), (base_idx, draft_idx))
+    }
     findings = [
         *_check_duplicate_doc_ids(docs),
         *_check_supersession_symmetry(docs, supersedes, superseded_by),
         *_check_supersession_cycles(docs, supersedes, superseded_by),
         *_check_design_amendment_targets(docs, root, by_key, by_resolved),
+        *_check_premises(docs, root, by_key, by_resolved, draft_to_base),
         *_check_stale_superseded_refs(docs, root, by_key, by_resolved),
         *_check_requirement_coverage(docs, adjacent_peers),
     ]
